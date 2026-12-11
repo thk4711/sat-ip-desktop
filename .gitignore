@@ -1,0 +1,36 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode and packaging output
+__pycache__/
+*.py[cod]
+*$py.class
+/build/
+/dist/
+*.egg-info/
+.eggs/
+
+# Test, lint, type-check and coverage caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyre/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Local environment configuration (keep templates)
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Editor and operating-system temporary files
+*~
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

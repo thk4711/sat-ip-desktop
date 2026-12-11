@@ -1,0 +1,413 @@
+"""Qt/libmpv boundary: callbacks emit signals; GUI work stays on Qt's thread."""
+import threading
+import locale
+import math
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+
+from .playback import media_tracks
+from .stream import TVStream
+
+
+class Player(QObject):
+    ready = Signal()
+    error = Signal(str)
+    state_changed = Signal(str)
+    closed = Signal()
+    _event = Signal(str, int)
+    _native_event = Signal(str, int, int)
+    _tracks = Signal(int, object)
+    _startup_cache = Signal(int, int, object, bool)
+    _result = Signal(int, str)
+    _stream_ready = Signal(int, object)
+    _timeshift_changed = Signal(int, object)
+    _timeshift_notice = Signal(int, str)
+    timeshift_changed = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.core = None
+        self.binding = None
+        self.generation = 0
+        self.connection = None
+        self.password = ""
+        self.session = None
+        self.state = "idle"
+        self.closing = False
+        self.failure = None
+        self.finite_stream = False
+        self.timeshift_enabled = True
+        self.timeshift_gib = 4
+        self.audio_languages = ["deu"]
+        self.playback_audio_languages = list(self.audio_languages)
+        self.timeshift_engine = None
+        self.retiring_timeshift = None
+        self.timeshift_status = {"enabled": False, "available": False, "paused": False}
+        self.volume_value = 60
+        self.muted = False
+        self.startup_pending = False
+        self.startup_epoch = 0
+        self.cache_thread = None
+        self._event.connect(self._handle_event, Qt.ConnectionType.QueuedConnection)
+        self._native_event.connect(self._handle_native_event, Qt.ConnectionType.QueuedConnection)
+        self._tracks.connect(self._handle_tracks, Qt.ConnectionType.QueuedConnection)
+        self._startup_cache.connect(self._handle_startup_cache, Qt.ConnectionType.QueuedConnection)
+        self._result.connect(self._handle_result, Qt.ConnectionType.QueuedConnection)
+        self._stream_ready.connect(self._handle_stream_ready, Qt.ConnectionType.QueuedConnection)
+        self._timeshift_changed.connect(self._handle_timeshift, Qt.ConnectionType.QueuedConnection)
+        self._timeshift_notice.connect(self._handle_timeshift_notice, Qt.ConnectionType.QueuedConnection)
+        self.timeout = QTimer(self)
+        self.timeout.setSingleShot(True)
+        self.timeout.setInterval(15000)
+        self.timeout.timeout.connect(lambda: self.fail("Channel load timed out"))
+        self.cache_timer = QTimer(self)
+        self.cache_timer.setSingleShot(True)
+        self.cache_timer.setInterval(50)
+        self.cache_timer.timeout.connect(self._check_startup_cache)
+        self.stop_deadline = QTimer(self)
+        self.stop_deadline.setSingleShot(True)
+        self.stop_deadline.setInterval(8000)
+        self.stop_deadline.timeout.connect(self.stop_failed)
+
+    def initialize(self):
+        from .resources import import_mpv
+        mpv = import_mpv()  # Lazy; package lookup never needs a host mpv/linker.
+        # QApplication may reset LC_NUMERIC after python-mpv has been imported.
+        # libmpv can abort the process unless its numeric locale is C.
+        locale.setlocale(locale.LC_NUMERIC, "C")
+        self.binding = mpv
+        self.core = mpv.MPV(
+            config=False, vo="libmpv", hwdec="no", idle=True, pause=True,
+            vid="auto", aid="no", sid="no", audio_channels="stereo",
+            audio_spdif="", volume_max=100, deinterlace=True,
+            input_default_bindings=False, input_vo_keyboard=False,
+            osc=False, load_scripts=False, ytdl=False, terminal=False, msg_level="all=no",
+            demuxer_lavf_format="mpegts",
+            dither_depth="no", fbo_format="rgba8",
+            gpu_dumb_mode=True, gpu_hwdec_interop="no",
+            cache=True, cache_secs=3, demuxer_max_bytes=16 * 1024 * 1024,
+        )
+
+        native_generation = self.generation
+        @self.core.event_callback("start-file", "file-loaded", "end-file")
+        def event(event):
+            nonlocal native_generation
+            if event.event_id.value == mpv.MpvEventID.START_FILE:
+                native_generation = self.generation
+            elif event.event_id.value == mpv.MpvEventID.FILE_LOADED:
+                if self.timeshift_engine and self.timeshift_engine.handover.is_set():
+                    return
+                self._native_event.emit("loaded", 0, native_generation)
+            else:
+                if self.timeshift_engine and self.timeshift_engine.handover.is_set():
+                    return
+                self._native_event.emit("ended", event.data.reason, native_generation)
+
+        def open_stream(uri):
+            session = self.session
+            if self.closing or session is None or uri != f"satiptv://{session[0]}":
+                raise ValueError("Stream is no longer selected")
+            generation, connection, password = session
+            try:
+                return TVStream(connection, password,
+                                lambda _message: self._result.emit(generation, "stream-error"),
+                                finite=self.finite_stream)
+            except ValueError:
+                self._result.emit(generation, "stream-error")
+                raise
+
+        self.core.register_stream_protocol("satiptv", open_stream)
+
+    def set_state(self, state):
+        self.state = state
+        self.state_changed.emit(state)
+
+    def commands(self, commands, success=None):
+        if self.core is None or self.closing:
+            return
+        generation = self.generation
+        pending = iter(commands)
+
+        def advance(future=None):
+            if self.closing or generation != self.generation:
+                return
+            try:
+                if future is not None:
+                    future.result()
+                command = next(pending, None)
+                if command is None:
+                    if success:
+                        self._result.emit(generation, success)
+                    return
+                # JSON IPC's set_property is not a libmpv command.
+                if command[0] == "set_property":
+                    command = ("set", *command[1:])
+                self.core.command_async(*command).add_done_callback(advance)
+            except Exception:
+                self._result.emit(generation, "command-error")
+        advance()
+
+    def play(self, connection, password):
+        if self.core is None or self.state not in ("idle", "error") or self.closing:
+            return
+        connection.validate()
+        self.playback_audio_languages = list(self.audio_languages)
+        self.generation += 1
+        self.failure = None
+        self.connection, self.password = connection, password
+        self.session = (self.generation, connection, password)
+        self.set_state("loading")
+        self.timeout.start()
+        if self.timeshift_enabled and not self.finite_stream and self.binding is not None:
+            self.timeshift_status = {"enabled": False, "available": False, "paused": False,
+                                     "preparing": True}
+            self.timeshift_changed.emit(self.timeshift_status)
+            from .timeshift import DesktopTimeshift
+            generation = self.generation
+            self.timeshift_engine = DesktopTimeshift(
+                self.core, connection, password, self.timeshift_gib * 1024**3,
+                lambda path: self._stream_ready.emit(generation, path),
+                lambda status: self._timeshift_changed.emit(generation, status),
+                lambda message: self._timeshift_notice.emit(generation, message),
+                lambda _message: self._result.emit(generation, "command-error"),
+                audio_languages=self.playback_audio_languages)
+        else:
+            self.timeshift_status = {"enabled": False, "available": False, "paused": False,
+                                     "problem": "Time shifting disabled." if not self.timeshift_enabled else
+                                                "Time shifting is unavailable for this playback mode."}
+            self.timeshift_changed.emit(self.timeshift_status)
+            self._load_stream(None)
+
+    def _handle_stream_ready(self, generation, path):
+        if generation != self.generation or self.closing or self.state not in ("loading", "playing"):
+            return
+        self.set_state("loading")
+        self.timeout.start()
+        self._load_stream(path)
+
+    def _load_stream(self, path):
+        self._cancel_startup_cache()
+        self.commands([("set_property", "volume", self.volume_value),
+                       ("set_property", "mute", self.muted),
+                       ("set_property", "pause", True),
+                       ("set_property", "vid", "auto"),
+                       ("set_property", "aid", "no"),
+                       ("loadfile", path or f"satiptv://{self.generation}", "replace")])
+
+    def _handle_native_event(self, event, reason, generation):
+        if generation == self.generation:
+            self._handle_event(event, reason)
+
+    def _handle_event(self, event, reason):
+        if self.closing or self.state == "broken":
+            return
+        if event == "loaded" and self.state == "loading":
+            generation = self.generation
+            core = self.core
+            def tracks():
+                try:
+                    self._tracks.emit(generation, core.track_list)
+                except Exception:
+                    self._result.emit(generation, "command-error")
+            self.track_thread = threading.Thread(target=tracks, name="mpv-tracks")
+            self.track_thread.start()
+        elif event == "ended":
+            if self.state == "stopping" and self.retiring_timeshift is not None:
+                return  # Capture cleanup, not an old reader event, completes Stop.
+            if self.timeshift_engine and self.state in ("loading", "playing"):
+                if reason not in (2, 3):
+                    self.timeshift_engine.request("recover")
+                return
+            self.timeout.stop()
+            self.password = ""
+            self._cancel_startup_cache()
+            self.session = None
+            if self.state == "stopping" or reason in (2, 3) or (self.finite_stream and reason == 0):
+                self.stopped()
+            else:
+                self.set_state("error")
+                self.error.emit("Playback stopped. Check the tuner and network connection, then try again.")
+
+    def _handle_tracks(self, generation, tracks):
+        if generation != self.generation or self.state != "loading" or self.closing or self.startup_pending:
+            return
+        try:
+            video, audio = media_tracks(tracks, self.playback_audio_languages)
+        except (ValueError, TypeError, KeyError):
+            self.fail("Channel needs H.264/MPEG-2 video and supported normal audio")
+            return
+        commands = [("set_property", "vid", video), ("set_property", "aid", audio)]
+        if self.finite_stream:
+            # Short demo files may reach EOF before accumulating a second.
+            self.commands([*commands, ("set_property", "pause", False)], success="playing")
+        else:
+            # Selecting audio rebuilds its packet queue. Track discovery (or
+            # cache-secs) is not readiness: build the Pi's one-second cushion
+            # AFTER selection rather than stalling shortly after first output.
+            self.startup_pending = True
+            self.commands(commands, success="tracks-selected")
+
+    def _cancel_startup_cache(self):
+        self.startup_pending = False
+        self.startup_epoch += 1
+        self.cache_timer.stop()
+
+    def _check_startup_cache(self):
+        if not self.startup_pending or self.state != "loading" or self.closing:
+            return
+        if self.cache_thread is not None and self.cache_thread.is_alive():
+            # Cancellation cannot interrupt a native read. Never accumulate
+            # blocked workers when switching channels; the tune deadline wins.
+            self.cache_timer.start()
+            return
+        generation, epoch, core = self.generation, self.startup_epoch, self.core
+        def read():
+            try:
+                duration = core.demuxer_cache_duration
+            except Exception:
+                self._startup_cache.emit(generation, epoch, None, True)
+            else:
+                self._startup_cache.emit(generation, epoch, duration, False)
+        self.cache_thread = threading.Thread(target=read, name="mpv-startup-cache")
+        self.cache_thread.start()
+
+    def _handle_startup_cache(self, generation, epoch, duration, failed):
+        if (generation != self.generation or epoch != self.startup_epoch
+                or not self.startup_pending or self.state != "loading" or self.closing):
+            return
+        if failed:
+            self.fail("Player startup buffer could not be read; try again")
+        elif type(duration) in (int, float) and math.isfinite(duration) and duration >= 1:
+            self._cancel_startup_cache()
+            self.commands([("set_property", "pause", False)], success="playing")
+        else:
+            self.cache_timer.start()
+
+    def _handle_result(self, generation, result):
+        if generation != self.generation or self.closing or self.state == "broken":
+            return
+        if result == "tracks-selected" and self.state == "loading":
+            self._check_startup_cache()
+        elif result == "playing" and self.state == "loading":
+            self.timeout.stop()
+            self._cancel_startup_cache()
+            self.set_state("playing")
+            if self.timeshift_engine:
+                self.timeshift_engine.started()
+        elif result == "buffer-stopped" and self.state == "stopping":
+            self.retiring_timeshift = None
+            self.commands([("stop",)], success="stopped")
+        elif result == "stopped" and self.state == "stopping":
+            self.stopped()
+        elif result in ("command-error", "stream-error") and self.state not in ("idle", "stopping", "error"):
+            self.fail("Player or stream failed; check backend access and tuner availability")
+        elif result == "command-error" and self.state == "stopping":
+            self.stop_failed()
+
+    def fail(self, message):
+        self.stop()
+        self.failure = message
+        self.error.emit(message)
+
+    def stopped(self):
+        self.stop_deadline.stop()
+        self.set_state("error" if self.failure else "idle")
+        if self.failure:
+            self.error.emit(self.failure)
+
+    def stop_failed(self):
+        self.stop_deadline.stop()
+        self.set_state("broken")
+        self.error.emit("Player could not stop safely; restart the desktop application")
+
+    def stop(self):
+        self._cancel_startup_cache()
+        if self.state == "stopping":
+            return
+        self.failure = None
+        self.timeout.stop()
+        self.timeshift_status = {"enabled": False, "available": False, "paused": False}
+        self.timeshift_changed.emit(self.timeshift_status)
+        self.password = ""
+        self.session = None
+        self.generation += 1  # Discard replies from the cancelled load.
+        if self.core is not None and not self.closing:
+            self.set_state("stopping")
+            engine, self.timeshift_engine = self.timeshift_engine, None
+            self.stop_deadline.setInterval(20000 if engine else 8000)
+            self.stop_deadline.start()
+            if engine:
+                engine.stop()
+                self.retiring_timeshift = engine
+                generation = self.generation
+                def retire():
+                    engine.join()
+                    self._result.emit(generation, "buffer-stopped")
+                self.retire_thread = threading.Thread(target=retire, name="timeshift-stop")
+                self.retire_thread.start()
+            elif self.retiring_timeshift is None:
+                self.commands([("stop",)], success="stopped")
+
+    def volume(self, value, mute):
+        self.volume_value, self.muted = value, mute
+        self.commands([("set_property", "volume", value),
+                       ("set_property", "mute", mute)])
+
+    def timeshift_action(self, action, delta=0):
+        if self.state != "playing":
+            return
+        if self.timeshift_engine:
+            self.timeshift_engine.request(action, delta)
+        else:
+            self.error.emit("Time shifting unavailable. Enable local time shifting in its settings and restart playback.")
+
+    def _handle_timeshift_notice(self, generation, message):
+        if generation == self.generation and not self.closing:
+            if not self.timeshift_status.get("available") or "returning to live" in message:
+                self.timeshift_status = {**self.timeshift_status, "problem": message, "preparing": False}
+                self.timeshift_changed.emit(self.timeshift_status)
+            self.error.emit(message)
+
+    def _handle_timeshift(self, generation, status):
+        if generation != self.generation or self.closing or self.state not in ("loading", "playing"):
+            return
+        if not status.get("available") and self.timeshift_status.get("problem"):
+            status = {**status, "problem": self.timeshift_status["problem"]}
+        self.timeshift_status = status
+        self.timeshift_changed.emit(status)
+
+    def shutdown(self):
+        if self.closing:
+            return
+        self.closing = True
+        self._cancel_startup_cache()
+        self.generation += 1
+        self.timeout.stop()
+        self.stop_deadline.stop()
+        self.password = ""
+        self.session = None
+        core, self.core = self.core, None
+        engine, self.timeshift_engine = self.timeshift_engine, None
+        if engine:
+            engine.stop()
+        def terminate():
+            try:
+                for buffer in (engine, self.retiring_timeshift):
+                    if buffer:
+                        buffer.join()
+                retire = getattr(self, "retire_thread", None)
+                if retire:
+                    retire.join()
+                worker = getattr(self, "track_thread", None)
+                if worker:
+                    worker.join()
+                if self.cache_thread is not None:
+                    self.cache_thread.join()
+                if core is not None:
+                    core.terminate()
+            finally:
+                self.closed.emit()
+        # The video surface must free its GL render context BEFORE this method.
+        # Network teardown stays off Qt's GUI thread; no Pi process is touched.
+        self.shutdown_thread = threading.Thread(target=terminate, name="mpv-shutdown")
+        self.shutdown_thread.start()

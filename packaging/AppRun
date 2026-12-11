@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export SATIP_APPDIR="$APPDIR"
+export PYTHONHOME="$APPDIR/usr"
+export PYTHONPATH="$APPDIR/usr/lib/python3.13/site-packages"
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
+export LD_LIBRARY_PATH="$APPDIR/usr/lib:$APPDIR/usr/lib/python3.13/site-packages/PySide6/Qt/lib"
+export QT_PLUGIN_PATH="$APPDIR/usr/lib/python3.13/site-packages/PySide6/Qt/plugins"
+export QT_QPA_PLATFORM_PLUGIN_PATH="$QT_PLUGIN_PATH/platforms"
+export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-xdgdesktopportal}"
+export QT_QPA_FONTDIR="$APPDIR/usr/share/fonts"
+export FONTCONFIG_FILE="$APPDIR/usr/share/fonts/fonts.conf"
+export FONTCONFIG_PATH="$APPDIR/usr/share/fonts"
+unset PYTHONSTARTUP PYTHONUSERBASE
+exec "$APPDIR/usr/bin/python3.13" -s -m satip_desktop "$@"

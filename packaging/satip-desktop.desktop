@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SAT-IP Desktop
+Comment=Watch free-to-air satellite television through a SAT-IP tuner
+Exec=AppRun
+Icon=satip-desktop
+Terminal=false
+Categories=AudioVideo;Video;TV;
+StartupWMClass=satip-desktop
