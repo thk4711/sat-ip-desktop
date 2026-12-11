@@ -1,6 +1,7 @@
 # Standalone AppImage packaging requirements
 
-**Audience: developers and advanced administrators.**
+**Audience: developers and advanced administrators.** See
+[third-party licensing](../THIRD_PARTY.md) before distributing binaries.
 
 The standalone development AppImage is built by the container pipeline below;
 the Python wheel alone is not self-contained. The provisional baseline is
@@ -25,20 +26,76 @@ setup must drive its API; browser administration is not a required user step.
 
 ## Build
 
-The host needs Docker and Python for source staging, not a native Tvheadend
-installation. All compiler/system-package installation occurs in a container.
+### Prerequisites
+
+- A **Linux x86-64** host with Bash, Python 3 and standard Unix tools. Python
+  is used only for staging; Python 3.13 is supplied inside Docker.
+  Git is optional when building from an unpacked source archive; without Git
+  the manifest records null revision/checkout metadata and still hashes sources.
+- Docker with a running **Linux/amd64** daemon accessible to your normal user.
+  Check `docker info` before building. Install/start Docker according to your
+  distribution's instructions; do not run the build script with sudo. Docker
+  access itself grants powerful host permissions; follow your security policy.
+- Internet access to Docker Hub, Debian mirrors, PyPI and GitHub.
+- Several GiB of free space for Docker images, compiled intermediates and output.
+
+No host compiler, Qt, libmpv, FFmpeg, Tvheadend or FUSE installation is required.
+All compiler/system-package installation occurs inside Docker. ARM, macOS and
+Windows build hosts are not supported by this script. The first build downloads
+dependencies and compiles Tvheadend; later builds reuse Docker layers and cache.
+
+### One-command build
+
 From the repository root:
 
 ```sh
 bash packaging/build-appimage.sh
 ```
 
+The script checks prerequisites, stages the public source allowlist, builds the
+Debian 13 container, compiles the backend, bundles its runtime and creates the
+AppImage. It can also be invoked by its absolute path from another directory.
+
+```sh
+bash packaging/build-appimage.sh --help
+bash packaging/build-appimage.sh /absolute/path/to/output
+# Optional: choose an existing writable temporary folder and compiler job count.
+TMPDIR=/path/to/writable/temp BUILD_JOBS=2 bash packaging/build-appimage.sh
+```
+
+An explicit relative output path is relative to your current working directory;
+the default is always the checkout's `dist/appimage/`. `BUILD_JOBS` must be a
+positive integer (default: 4). Staging uses the system temporary directory, or
+`TMPDIR` when set. No OpenCode-specific directory is needed.
+
+### Outputs and rebuilding
+
 Output is under `dist/appimage/`: the executable AppImage, SHA256SUMS,
 source hash manifest, exact installed Debian package inventory, hashed Python
 requirements and a development source archive. Compiled intermediates remain
-under `build/appimage-cache/`. Public staged source is retained under
-`/tmp/opencode/satip-appimage-source-*` for inspection. The full checkout, its
-private files and Pi artifacts are never mounted into the build container.
+under `build/appimage-cache/`. Public staged source is retained in the printed
+`satip-appimage-source-*` temporary directory for inspection, including after a
+failure. Remove that exact directory manually when no longer needed. The full
+checkout, its private files and Pi artifacts are never mounted into the container.
+
+Re-running the command overwrites the named output files. Use a separate output
+directory to preserve an earlier build. Failed builds can leave partial or old
+outputs; only use artifacts from a successful build and verify their checksums:
+
+```sh
+(cd dist/appimage && sha256sum -c SHA256SUMS)
+```
+
+The outputs are `SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`, `SHA256SUMS`,
+`source-manifest.json`, `BUILD-PACKAGES.txt`, `requirements-appimage.txt` and
+`desktop-build-sources.tar.gz`, plus `third-party-sources.tar.gz`,
+`dependency-sources.json`, `LICENSES.tar.gz` and `THIRD_PARTY.md`. Both `build/`
+and `dist/` are ignored by Git. The dependency collector adds downloads and
+storage requirements; allow several more GiB and up to 90 minutes for CI.
+
+`src/satip_desktop/__init__.py` is the single version authority for setuptools,
+the UI, AppImage filename and version tag. `python3 packaging/version.py --tag`
+prints the tag expected by the release workflow.
 
 `source-manifest.json` includes a hash-based `source_id`, per-file hashes, a
 Git revision when available and whether the checkout was dirty. The source ID
@@ -46,11 +103,69 @@ identifies staged inputs even without a commit; version labels alone do not.
 Compare the manifest against the intended source before attributing validation
 results to it. Old artifacts may not match the checkout.
 
-The container base digest, Tvheadend revision/archive hash, Qt/Python binding
-wheel hashes and AppImage runtime/source hashes are pinned. Debian binary
-versions are recorded, but its APT repository snapshot is **not pinned yet**.
+The Debian/Alpine container base digests, Tvheadend revision/archive hash,
+Qt/Python binding wheel hashes and upstream source hashes are pinned. Debian
+and Alpine binary versions are recorded, but repository snapshots are **not
+pinned yet**.
 The current pipeline is repeatable development tooling, not a promise of
 byte-identical reproducible release builds.
+
+The AppImage launcher is built locally from pinned type-2 runtime sources,
+libfuse and squashfuse. Its musl, zlib, zstd and mimalloc static dependencies
+come from the Alpine builder. Matching pinned aports recipes and SHA512-verified
+source downloads are collected; a package/recipe version mismatch fails the
+build. `runtime-build.json` inside the dependency-source archive records the
+launcher checksum, package inventory and source hashes. No moving prebuilt
+runtime binary is downloaded. Update the Alpine base/recipe pins together if
+package versions change.
+
+### Troubleshooting
+
+- **Missing Python/Docker or inaccessible daemon:** install the prerequisite,
+  start Docker and run `docker info` as your normal user.
+- **Unsupported architecture:** use Linux x86-64 with a Linux/amd64 daemon.
+- **Staging failure:** ensure `TMPDIR` exists and is writable, or unset it to
+  use the system default. Check free disk space.
+- **Download/checksum failure:** check network access. Do not disable checksum
+  validation or replace a pinned dependency with a latest download. A deleted
+  source or changed Alpine package/recipe requires a reviewed pin update.
+- **Build killed/out of memory:** retry with `BUILD_JOBS=1` and more free memory.
+- **Runtime glibc errors:** the artifact needs glibc 2.41 or newer, even if its
+  Docker build host uses an older glibc.
+
+### Continuous integration
+
+`.github/workflows/checks.yml` builds the AppImage in a separate job on pushes
+and pull requests, verifies checksums, and checks the bundled runtime and backend
+inside Debian 13 with networking disabled. It does not upload binaries on
+ordinary pushes/PRs. These checks do not prove
+physical TV reception, picture/audio quality, clean-desktop dependency independence
+or Wayland support. See the artifact tests below and `validation/README.md`.
+
+### Python packages and source checks
+
+For a Python wheel/source archive instead of the standalone AppImage, use a
+Python 3.13+ development environment as described in the main README:
+
+```sh
+bash scripts/setup.sh
+.venv/bin/python -m pip install build ruff
+PYTHON=.venv/bin/python bash scripts/check.sh
+```
+
+This runs the offscreen unit tests, lint and Python package build, producing
+`dist/satip_desktop-0.1.0rc1-py3-none-any.whl` and
+`dist/satip_desktop-0.1.0rc1.tar.gz`. To build only those packages:
+
+```sh
+.venv/bin/python -m build
+```
+
+The wheel is **not standalone**: checkout/wheel users need native libraries,
+and TV reception needs the bundled backend resources. Use the AppImage pipeline
+for the self-contained desktop artifact.
+
+### Bundled backend and native dependencies
 
 Tvheadend is compiled with SAT-IP client support and without DVB device access,
 SAT-IP server, transcoding, recording helpers or external static-media downloads.
@@ -81,8 +196,8 @@ graphics-stack interfaces/drivers remain external. `native-inventory.json`
 inside `usr/share/satip-desktop` records copied libraries and exclusions.
 The FFmpeg executable is included in that ELF closure. Packaged capture resolves
 it inside the AppImage and never uses a host FFmpeg fallback. Its Debian notice
-is included; complete FFmpeg/libav corresponding-source collection remains part
-of the distribution limitations below.
+is included; its exact Debian source package and those of copied libav/codec
+libraries are collected by `collect-sources.py`.
 Fonts and application resources are resolved inside the package, independent
 of the current working directory. Preferences/backend data remain outside it.
 
@@ -100,8 +215,8 @@ launch; differing existing files are preserved. See the desktop viewing guide
 for installation and removal instructions.
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage --appimage-extract-and-run --check-runtime
-dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage --appimage-extract-and-run --check-backend
+dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-runtime
+dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-backend
 ```
 
 The second command starts/authenticates/stops the **bundled** backend using a
@@ -113,12 +228,17 @@ also be tested on target machines.
 
 ## Current distribution limitations
 
-This is a **development testing artifact**, not a qualified public release.
-Bundled components retain their own licences. Licence notices, source identities,
-the frontend source, Tvheadend source and runtime source are collected, but
-`desktop-build-sources.tar.gz` is **not yet the complete corresponding-source
-bundle** for Qt, libmpv and all media/system dependencies. Complete
-collection and a licence/security review are required for public distribution.
+This is an **initial prerelease candidate**. The maintainer reports successful
+AppImage testing on Debian 14/Wayland with a Digibit Twin. That report predates
+this release build; it does not qualify every target machine.
+
+Bundled components retain their own licences. `desktop-build-sources.tar.gz`
+and `third-party-sources.tar.gz` together provide the collected application,
+backend/runtime and dependency sources. `LICENSES.tar.gz` exports notices from
+the same AppDir. Mechanical source coverage does not replace the ownership,
+licence and source/build review in `THIRD_PARTY.md`; acknowledge that review only
+after completing it. Unknown Qt source mappings, missing notices, unavailable
+exact Debian sources and checksum mismatches fail the build.
 
 Qualification includes clean-desktop launch without separately installed
 Python/Qt/mpv/Tvheadend, file-manager/FUSE and extraction launch, preferences
@@ -126,3 +246,38 @@ retained after replacement, cancelled/interrupted scan restoration, shutdown,
 port conflicts, physical free-to-air playback and native Wayland. Successful
 builds and synthetic checks are not evidence of physical tuner/picture/audio
 acceptance.
+
+## GitHub release
+
+1. Review `THIRD_PARTY.md`, commit the intended source changes and run
+   `PYTHON=.venv/bin/python bash scripts/check.sh`. Confirm the public commit
+   metadata and files contain only what you intend to publish.
+2. Create/push the version tag printed by `python3 packaging/version.py --tag`
+   (initially `v0.1.0rc1`), after configuring the intended GitHub remote. Push
+   the workflow to the default branch as well so it can be dispatched.
+3. In GitHub Actions, run **Draft AppImage release**, selecting that existing
+   tag. Acknowledge licence review only after the maintainer review is complete.
+   The workflow never runs from arbitrary pushes/tags and never automatically
+   makes the release public.
+4. It builds the tagged source, checks that its source manifest matches the
+   clean commit, collects/verifies licence/source assets, runs clean-runtime
+   synthetic playback/backend/time-shift checks, and creates a draft prerelease.
+5. Download the draft’s complete asset set, check `SHA256SUMS`, and repeat the
+   physical/Wayland regression checks on the final AppImage. Record the result
+   against its checksum. Adjust the draft notes to describe this final test.
+6. Publish the draft only when the review and regression results are acceptable.
+   Keep **both source archives and licence assets attached** for as long as the
+   binary is distributed. Do not attach AppImages to Git commits.
+
+Local builds are also checked with:
+
+```sh
+python3 packaging/verify-release.py dist/appimage --checkout "$PWD"
+# For a release, additionally require clean committed source identity:
+python3 packaging/verify-release.py dist/appimage --checkout "$PWD" --release
+```
+
+Use a new empty output directory when assembling a release manually. Failed
+builds may leave partial or earlier outputs; upload only the files covered by
+the new successful build’s `SHA256SUMS`. The workflow uses a fresh runner and
+uploads the explicit release asset list, not all files in `dist/`.

@@ -1,9 +1,24 @@
 # Validation procedures and current limits
 
-SAT-IP Desktop is a development build, not a qualified public release.
-Automated tests do not establish physical SAT-IP reception, audible sound,
-picture quality or desktop/distribution portability. No qualified real-tuner/audio
-or wider distribution matrix is recorded.
+SAT-IP Desktop is being prepared for an initial prerelease. Automated tests
+alone do not establish physical reception, audible sound or desktop portability.
+
+## User-reported physical acceptance
+
+| Item | Reported result |
+|---|---|
+| Artifact | AppImage, tested before the release-preparation changes |
+| Operating system | Debian 14 |
+| Desktop session | Native Wayland |
+| SAT-IP receiver | Commercial Digibit Twin |
+| Outcome | Maintainer reports all their tests passed |
+
+This report establishes a successfully tested hardware/desktop combination.
+It is not an independently reproduced result, nor a per-case test log. The
+artifact checksum, exact Debian build, compositor/GPU and individual acceptance
+cases were not supplied. Do not infer qualification of other configurations.
+Retest the final release AppImage and record its checksum/source identity before
+publishing the draft. The physical checklist below remains the regression scope.
 
 ## Source checks
 
@@ -77,9 +92,9 @@ Build using [packaging](../packaging/README.md). Verify `SHA256SUMS` and compare
 to that source. Old artifact directories/shared versions are not a source match.
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage --appimage-extract-and-run --check-runtime
-dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage --appimage-extract-and-run --check-backend
-bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage /tmp/opencode/satip-desktop-demo.ts
+dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-runtime
+dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-backend
+bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage /tmp/opencode/satip-desktop-demo.ts
 ```
 
 The runtime check loads bundled dependencies. Backend checks use a temporary

@@ -8,3 +8,9 @@ Commons Attribution-Share Alike 3.0 United States License
 (https://creativecommons.org/licenses/by-sa/3.0/).
 
 SAT-IP Desktop recolours them at runtime to match the current colour scheme.
+
+For distribution with SAT-IP Desktop, we elect the GNU LGPL version 3 option.
+The complete LGPLv3 and its incorporated GPLv3 terms are included in LICENSES/.
+The original SVG files are shipped unchanged; runtime colour changes are not
+saved back into the files. Corresponding icon source is included in the
+AppImage release dependency-source archive.

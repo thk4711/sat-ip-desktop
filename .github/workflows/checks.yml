@@ -20,3 +20,26 @@ jobs:
           bash scripts/make-demo.sh "$RUNNER_TEMP/desktop-demo.ts"
           xvfb-run -a -s '-screen 0 1280x720x24' env QT_QPA_PLATFORM=xcb \
             python validation/smoke_playback.py "$RUNNER_TEMP/desktop-demo.ts"
+  appimage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build standalone AppImage
+        run: bash packaging/build-appimage.sh
+      - name: Verify artifact checksums
+        working-directory: dist/appimage
+        run: sha256sum -c SHA256SUMS
+      - name: Check bundled runtime and backend (no tuner)
+        # Ubuntu's host glibc may be older than the Debian 13 payload baseline.
+        run: |
+          docker run --rm --network=none \
+            -v "$PWD/dist/appimage:/artifact:ro" \
+            satip-desktop-builder:debian13 bash -eu -c '
+              export XDG_CONFIG_HOME=/tmp/config XDG_DATA_HOME=/tmp/data XDG_CACHE_HOME=/tmp/cache
+              image=$(find /artifact -maxdepth 1 -name "*.AppImage" -print -quit)
+              "$image" --appimage-extract-and-run --check-runtime
+              "$image" --appimage-extract-and-run --check-backend
+            '
+      # No binary upload on ordinary pushes/PRs. The manually reviewed release
+      # workflow transfers the complete binary, licence and source asset set.

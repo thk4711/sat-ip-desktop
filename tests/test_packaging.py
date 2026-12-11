@@ -4,6 +4,7 @@ import json
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
@@ -12,6 +13,17 @@ APPLY = runpy.run_path(str(PACKAGING / "patch-tvheadend.py"))["apply"]
 
 
 class PackagingTests(unittest.TestCase):
+    def test_source_archive_stages_without_git_installed(self):
+        stage = runpy.run_path(str(PACKAGING / "stage-source.py"))["stage"]
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            with patch("subprocess.run", side_effect=FileNotFoundError("git")):
+                stage(PACKAGING.parent, target)
+            manifest = json.loads((target / "source-manifest.json").read_text())
+            self.assertIsNone(manifest["revision"])
+            self.assertIsNone(manifest["checkout_dirty"])
+            self.assertTrue(manifest["sha256"])
+
     def test_time_shift_workers_and_ffmpeg_are_in_packaged_payload(self):
         payload = runpy.run_path(str(PACKAGING / "stage-source.py"))
         self.assertTrue({"timeshift", "timeshift_worker", "timeshift_storage"} <= set(payload["DESKTOP"]))

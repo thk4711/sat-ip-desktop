@@ -3,7 +3,10 @@
 Watch live satellite TV on your Linux computer using a SAT-IP tuner on your
 network. The AppImage includes everything needed for TV setup and playback.
 
-**Status: development build, not yet a qualified public release.**
+**Status: initial prerelease preparation.** The AppImage has passed the
+maintainer’s tests on **Debian 14, native Wayland, with a Digibit Twin SAT-IP
+receiver**. Other configurations are not yet qualified. See
+[validation](validation/README.md) for the scope of that user-reported test.
 Linux x86-64 with glibc 2.41 or newer (Debian 13 baseline) is required, together
 with a working desktop graphics/audio stack. Reception currently supports
 Astra 19.2°E supported free-to-air HD/SD channels in any audio language.
@@ -12,16 +15,29 @@ then arrange your favourites.
 
 ## Launch the AppImage
 
+For a published release, download the AppImage and `SHA256SUMS` from GitHub
+Releases into the same directory, then run:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+chmod +x SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
+./SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
+```
+
+The other assets contain dependency licences and corresponding sources; keep
+them available alongside the binary when redistributing it. No release has
+been published merely by adding these instructions.
+
 The build command produces this artifact:
 
-`dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage`
+`dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`
 
 If your file manager asks, allow the file to run as a program, then open it.
 From a terminal:
 
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage
+dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
 ```
 
 If FUSE is unavailable, add `--appimage-extract-and-run` when launching.
@@ -33,7 +49,7 @@ Portal integration remains enabled, and other warnings/errors remain visible.
 For unfiltered Qt diagnostics, launch with `SATIP_DESKTOP_VERBOSE_QT=1`:
 
 ```sh
-SATIP_DESKTOP_VERBOSE_QT=1 dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage
+SATIP_DESKTOP_VERBOSE_QT=1 dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
 ```
 
 ### Application icon and desktop launcher
@@ -42,7 +58,7 @@ The app includes its own TV icon for the window and X11 taskbar. For an
 application-menu launcher and reliable Wayland taskbar matching, optionally run:
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage --install-desktop-entry
+dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --install-desktop-entry
 ```
 
 Add `--appimage-extract-and-run` before `--install-desktop-entry` if FUSE is
@@ -237,6 +253,28 @@ and [validation procedures and limits](validation/README.md). Older artifacts
 in other `dist/` directories may not match this checkout; compare source manifests
 before attributing packaged results to the current source.
 
+## Build the standalone AppImage
+
+On Linux x86-64 with Python 3 and an accessible Linux/amd64 Docker daemon, run
+from the repository root:
+
+```sh
+bash packaging/build-appimage.sh
+(cd dist/appimage && sha256sum -c SHA256SUMS)
+```
+
+Docker supplies the compiler and TV backend; no host installation of them is
+needed. Output is `dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`. To
+preserve earlier builds, supply a separate output directory:
+
+```sh
+bash packaging/build-appimage.sh /absolute/path/to/output
+```
+
+See [the build guide](packaging/README.md#build) for prerequisites, options,
+troubleshooting, CI and verification. Building on an older host through Docker
+does not lower the artifact's runtime requirement of glibc 2.41 or newer.
+
 ## Run from a checkout
 
 Use Linux x86-64 with Python 3.13+, a working desktop OpenGL driver and libmpv
@@ -351,13 +389,24 @@ Qt/libmpv playback. No Raspberry Pi checkout or appliance packages are required.
 
 ## Support and distribution limits
 
-Physical SAT-IP picture/audio, native desktop/render lifecycle and the wider
-distribution matrix are not qualified. Radio, UHD/HEVC and encrypted channels
+The maintainer reports successful AppImage testing with a Digibit Twin on
+Debian 14/Wayland. The wider distribution/receiver matrix is not qualified,
+and the final release artifact still needs a regression check. Radio, UHD/HEVC and encrypted channels
 are excluded. Automatic playback retries and OS credential-store integration
 are not implemented. macOS/Windows and non-x86-64 builds are not qualified.
 The APT repository snapshot is not pinned and byte-identical reproducibility
-is not established. Complete dependency corresponding-source collection and
-distribution licence review are not established.
+is not established. The build now collects dependency source/licence assets
+and verifies their integrity; the maintainer must review redistribution terms
+and source/build coverage before publishing a binary.
 
 Original code uses the [MIT licence](LICENSE); bundled dependencies retain their
-own licences. See packaging and validation for current requirements and limits.
+own licences. See [third-party licensing](THIRD_PARTY.md), packaging and
+validation for requirements and limits.
+
+## Preparing a GitHub release
+
+See [the release procedure](packaging/README.md#github-release). Ordinary pushes
+run checks but do not upload binaries. The manually dispatched release workflow
+builds a clean version tag, verifies the licence/source assets, runs isolated
+playback checks, and creates only a draft prerelease after explicit licence
+review acknowledgement.

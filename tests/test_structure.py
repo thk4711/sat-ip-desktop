@@ -73,7 +73,8 @@ class StructureTests(unittest.TestCase):
         from satip_desktop.gui import application_version
         from importlib.metadata import PackageNotFoundError
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-        self.assertEqual(__version__, project["version"])
+        self.assertIn("version", project["dynamic"])
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+(?:rc\d+|\.dev\d+)?$")
         with patch("importlib.metadata.version", side_effect=PackageNotFoundError):
             self.assertEqual(application_version(), __version__)
 
@@ -84,7 +85,7 @@ class StructureTests(unittest.TestCase):
 
     def test_desktop_documentation_relative_file_links_exist(self):
         for path in DESKTOP.rglob("*.md"):
-            if any(part in ("build", ".venv") for part in path.parts):
+            if any(part in ("build", "dist", ".venv") for part in path.parts):
                 continue
             for link in re.findall(r"\]\(([^)]+)\)", path.read_text()):
                 if "://" in link or link.startswith("#"):

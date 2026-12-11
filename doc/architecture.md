@@ -99,10 +99,12 @@ normal reception uses only the owned loopback backend. Logs may contain requests
 
 Support is Astra free-to-air HD/SD H.264/MPEG-2 television with supported normal
 audio in selectable languages; radio, encrypted services and UHD/HEVC are excluded.
-Physical reception/audio, native desktop lifecycle and wider distributions are
-not qualified. macOS/Windows and other architectures are not qualified.
+The maintainer reports successful AppImage acceptance on Debian 14/Wayland with
+a Digibit Twin receiver. Wider distributions and other receivers, macOS/Windows
+and other architectures are not qualified; retest the final release artifact.
 Only the AppImage supplies native dependencies/backend; wheels need host libraries.
 Packaging records hashes/inventories/checksums, but the APT repository snapshot
-is not pinned and byte-identical reproducibility is not established. Complete
-corresponding-source collection and distribution licence review are not established.
+is not pinned and byte-identical reproducibility is not established. The build
+collects and verifies dependency source/licence assets; distribution still
+requires the maintainer review in [third-party licensing](../THIRD_PARTY.md).
 See [packaging](../packaging/README.md) and [validation](../validation/README.md).

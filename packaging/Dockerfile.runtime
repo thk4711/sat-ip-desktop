@@ -1,0 +1,5 @@
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+RUN apk add --no-cache bash alpine-sdk abuild util-linux file autoconf automake \
+    libtool xz gettext-dev linux-headers meson ninja zstd-dev zstd-static \
+    zlib-dev zlib-static clang musl-dev mimalloc-dev python3
+WORKDIR /work

@@ -56,22 +56,31 @@ cp /source/source-manifest.json "$app/usr/share/satip-desktop/"
 python3 /source/packaging/collect-libraries.py "$app"
 dpkg-query -W > "$app/usr/share/satip-desktop/build-packages.txt"
 cp /source/packaging/requirements-appimage.txt "$app/usr/share/satip-desktop/"
-curl -fL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime
-echo '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime' | sha256sum -c -
-curl -fL --retry 3 https://codeload.github.com/AppImage/type2-runtime/tar.gz/fedfad51acc2860b2916a1eef32ba4a500ff31ef -o runtime-sources.tar.gz
+cp /build/runtime-release/runtime /build/runtime
+cp /build/runtime-release/runtime-sources.tar.gz /build/runtime-sources.tar.gz
+python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+expected = json.loads(Path("/build/runtime-release/runtime-build.json").read_text())["runtime_sha256"]
+with Path("/build/runtime").open("rb") as stream:
+    assert hashlib.file_digest(stream, "sha256").hexdigest() == expected, "Runtime checksum mismatch"
+PY
 echo 'e27ea3c837e9c660e1a9a2993b673ae93bbb53077330efba8654031e302d4e8e  runtime-sources.tar.gz' | sha256sum -c -
 tar -xOf runtime-sources.tar.gz type2-runtime-fedfad51acc2860b2916a1eef32ba4a500ff31ef/LICENSE > "$app/usr/share/licenses/AppImage-runtime-MIT.txt"
+python3 /source/packaging/collect-sources.py "$app" /source /build/dependency-sources /output
 "$app/AppRun" --check-runtime
 find "$app" -type f -print0 | sort -z | xargs -0 touch -d "@$SOURCE_DATE_EPOCH"
 env -u SOURCE_DATE_EPOCH mksquashfs "$app" "$app.squashfs" -noappend -all-root -comp zstd \
     -processors 4 -mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH"
-name=SAT-IP-Desktop-0.1.0-dev-x86_64.AppImage
+name=$(python3 /source/packaging/version.py --appimage)
 cat runtime "$app.squashfs" > "/output/$name"
 chmod 0755 "/output/$name"
 cp "$app/usr/share/satip-desktop/build-packages.txt" /output/BUILD-PACKAGES.txt
 cp "$app/usr/share/satip-desktop/source-manifest.json" /output/
 cp /source/packaging/requirements-appimage.txt /output/
+cp /source/THIRD_PARTY.md /output/
 tar -czf /output/desktop-build-sources.tar.gz -C /source . -C /build tvheadend.tar.gz runtime-sources.tar.gz
 cd /output
-sha256sum "$name" desktop-build-sources.tar.gz BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json > SHA256SUMS
-chown "${OUTPUT_UID:-0}:${OUTPUT_GID:-0}" "$name" desktop-build-sources.tar.gz BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json SHA256SUMS
+sha256sum "$name" desktop-build-sources.tar.gz third-party-sources.tar.gz LICENSES.tar.gz dependency-sources.json THIRD_PARTY.md BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json > SHA256SUMS
+python3 /source/packaging/verify-release.py /output
+chown "${OUTPUT_UID:-0}:${OUTPUT_GID:-0}" "$name" desktop-build-sources.tar.gz third-party-sources.tar.gz LICENSES.tar.gz dependency-sources.json THIRD_PARTY.md BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json SHA256SUMS

@@ -1,0 +1,92 @@
+name: Draft AppImage release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build (for example v0.1.0rc1)
+        required: true
+        type: string
+      licence_reviewed:
+        description: I reviewed THIRD_PARTY.md, ownership, source coverage and redistribution terms
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: draft-release-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: ${{ inputs.licence_reviewed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - name: Verify version tag and clean checkout
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          test "$RELEASE_TAG" = "$(python3 packaging/version.py --tag)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          test -z "$(git status --porcelain)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e . build ruff
+      - name: Source tests, lint and Python packages
+        run: bash scripts/check.sh
+      - name: Build AppImage and collect licence/source assets
+        run: bash packaging/build-appimage.sh
+      - name: Verify exact release source and assets
+        run: python3 packaging/verify-release.py dist/appimage --checkout "$PWD" --release
+      - name: Clean-runtime playback, backend and time-shift checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          bash scripts/make-demo.sh "$RUNNER_TEMP/desktop-demo.ts"
+          bash validation/check-appimage.sh "dist/appimage/$(python3 packaging/version.py --appimage)" "$RUNNER_TEMP/desktop-demo.ts"
+      - name: Retain complete release assets for the draft job
+        uses: actions/upload-artifact@v4
+        with:
+          name: complete-appimage-release
+          path: |
+            dist/appimage/*.AppImage
+            dist/appimage/SHA256SUMS
+            dist/appimage/desktop-build-sources.tar.gz
+            dist/appimage/third-party-sources.tar.gz
+            dist/appimage/LICENSES.tar.gz
+            dist/appimage/dependency-sources.json
+            dist/appimage/source-manifest.json
+            dist/appimage/BUILD-PACKAGES.txt
+            dist/appimage/requirements-appimage.txt
+            dist/appimage/THIRD_PARTY.md
+          if-no-files-found: error
+          retention-days: 7
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: complete-appimage-release
+          path: ${{ runner.temp }}/release-assets
+      - name: Verify transferred assets
+        run: python3 packaging/verify-release.py "$RUNNER_TEMP/release-assets" --checkout "$PWD" --release
+      - name: Create draft prerelease (never publish automatically)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/release-assets/* --verify-tag --draft --prerelease \
+            --title "SAT-IP Desktop $(python3 packaging/version.py --version)" \
+            --notes-file doc/release-notes.md

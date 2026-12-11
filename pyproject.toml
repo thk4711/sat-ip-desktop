@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satip-desktop"
-version = "0.1.0.dev0"
+dynamic = ["version"]
 description = "Qt desktop SAT-IP viewing prototype"
 readme = "README.md"
 requires-python = ">=3.13"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND LGPL-3.0-only"
+license-files = ["LICENSE", "src/satip_desktop/assets/icons/COPYING", "src/satip_desktop/assets/icons/LICENSES/*.txt"]
 dependencies = ["PySide6-Essentials>=6.8,<7", "python-mpv==1.0.8"]
 
 [project.scripts]
@@ -18,8 +18,11 @@ satip-desktop = "satip_desktop.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.dynamic]
+version = {attr = "satip_desktop.__version__"}
+
 [tool.setuptools.package-data]
-satip_desktop = ["assets/*.svg", "assets/icons/*.svg", "assets/icons/COPYING"]
+satip_desktop = ["assets/*.svg", "assets/icons/*.svg", "assets/icons/COPYING", "assets/icons/LICENSES/*.txt"]
 
 [tool.ruff.lint]
 select = ["E9", "F"]

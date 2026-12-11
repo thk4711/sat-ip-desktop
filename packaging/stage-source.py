@@ -15,7 +15,9 @@ DESKTOP = ("__init__", "__main__", "config", "gui", "playback", "player", "strea
            "timeshift", "timeshift_storage", "timeshift_worker", "desktop_entry", "desktop_services", "qt_messages")
 PACKAGING = ("AppRun", "Dockerfile", "README.md", "requirements-appimage.txt", "fonts.conf",
              "satip-desktop.desktop", "build-appimage.sh",
-             "build-in-container.sh", "stage-source.py", "collect-libraries.py", "patch-tvheadend.py")
+             "build-in-container.sh", "stage-source.py", "collect-libraries.py", "patch-tvheadend.py",
+             "version.py", "source-pins.json", "collect-sources.py", "verify-release.py",
+             "Dockerfile.runtime", "build-runtime.py")
 
 
 def stage(root, target):
@@ -23,9 +25,15 @@ def stage(root, target):
     files += [root / "src/satip_desktop/core" / f"{module}.py" for module in SHARED]
     files += [root / "src/satip_desktop" / (module + ".py") for module in DESKTOP]
     files += [root / "src/satip_desktop/assets/satip-desktop.svg"]
-    files += sorted((root / "src/satip_desktop/assets/icons").iterdir())
+    files += sorted(p for p in (root / "src/satip_desktop/assets/icons").rglob("*") if p.is_file())
     files += [root / "packaging" / name for name in PACKAGING]
     files += [root / "doc/architecture.md"]
+    files += [root / "doc/release-notes.md"]
+    files += sorted(p for p in (root / "licenses").rglob("*") if p.is_file())
+    files += [root / "THIRD_PARTY.md", root / "MANIFEST.in"]
+    files += sorted((root / "scripts").glob("*.sh"))
+    files += sorted((root / "tests").glob("*.py"))
+    files += [root / ".github/workflows" / name for name in ("checks.yml", "release.yml")]
     files += [root / "validation" / name for name in
               ("smoke_playback.py", "smoke_timeshift.py", "check_receiver_api.py", "check_theme.py",
                "check_gui_redesign.py", "check_preferences.py", "check-appimage.sh",
@@ -39,12 +47,16 @@ def stage(root, target):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
         hashes[path.relative_to(root).as_posix()] = hashlib.sha256(dest.read_bytes()).hexdigest()
-    revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, text=True, capture_output=True)
-    status = subprocess.run(["git", "status", "--porcelain"], cwd=root, text=True, capture_output=True)
+    try:
+        revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, text=True, capture_output=True)
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=root, text=True, capture_output=True)
+    except FileNotFoundError:
+        # Building from an unpacked source archive does not require Git.
+        revision = status = None
     source_id = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     (target / "source-manifest.json").write_text(json.dumps({
-        "revision": revision.stdout.strip() if revision.returncode == 0 else None,
-        "checkout_dirty": bool(status.stdout.strip()) if status.returncode == 0 else None,
+        "revision": revision.stdout.strip() if revision and revision.returncode == 0 else None,
+        "checkout_dirty": bool(status.stdout.strip()) if status and status.returncode == 0 else None,
         "source_id": source_id, "sha256": hashes}, indent=2) + "\n")
 
 

@@ -211,12 +211,15 @@ class AboutDialog(QDialog):
     """GNOME-style About window: identity, links, credits and licences."""
     LICENCES = (
         ("SAT-IP Desktop", "MIT License"),
-        ("Adwaita symbolic icons", "GNOME Project · LGPL-3.0 or CC BY-SA 3.0"),
-        ("Qt and PySide6", "The Qt Company · LGPL-3.0"),
+        ("Adwaita symbolic icons", "GNOME Project · LGPL-3.0 (elected upstream option)"),
+        ("Qt and PySide6", "The Qt Company and contributors · LGPL/GPL and component-specific terms; see bundled notices"),
+        ("python-mpv", "jaseg and contributors · LGPL-2.1-or-later (elected upstream option)"),
         ("mpv and libmpv", "mpv developers · build-dependent LGPL/GPL; see bundled notices"),
         ("Tvheadend", "Tvheadend contributors · GPL-3.0"),
         ("FFmpeg", "FFmpeg developers · build-dependent LGPL/GPL; see bundled notices"),
         ("Cantarell font", "Dave Crossland and contributors · SIL OFL 1.1"),
+        ("DejaVu Sans", "Bitstream and DejaVu contributors · Bitstream Vera / DejaVu terms"),
+        ("Python, ICU, scan tables and native libraries", "Respective contributors · see bundled per-component notices"),
     )
 
     def __init__(self, parent=None):
@@ -259,7 +262,9 @@ class AboutDialog(QDialog):
         licences = QTextBrowser()
         licences.setHtml("".join(f"<p><b>{html.escape(component)}</b><br>{html.escape(terms)}</p>"
                                    for component, terms in self.LICENCES) +
-                         "<p>The AppImage includes the full licence texts in usr/share/licenses.</p>")
+                         "<p>The AppImage includes licence texts in usr/share/licenses. "
+                         "Release assets include LICENSES.tar.gz and both source archives. "
+                         "Original MIT code does not relicense bundled dependencies.</p>")
         self.tabs.addTab(licences, "Legal")
         layout.addWidget(self.tabs, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
