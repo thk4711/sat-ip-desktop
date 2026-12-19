@@ -14,10 +14,35 @@ from PySide6.QtWidgets import (QApplication, QLabel, QSizePolicy, QToolButton, Q
 
 PROGRAMME_ROLE = Qt.ItemDataRole.UserRole + 1
 NUMBER_ROLE = Qt.ItemDataRole.UserRole + 2
+SERVICE_REF_ROLE = Qt.ItemDataRole.UserRole + 3
+
+
+def draw_logo_pixmap(painter, rect, pixmap):
+    """Paint a station logo centered and aspect-preserved inside rect."""
+    if pixmap is None or pixmap.isNull():
+        return
+    pw, ph = pixmap.width(), pixmap.height()
+    if pw <= 0 or ph <= 0 or rect.width() <= 0 or rect.height() <= 0:
+        return
+    scale = min(rect.width() / pw, rect.height() / ph)
+    tw, th = pw * scale, ph * scale
+    target = QRectF(
+        rect.x() + (rect.width() - tw) / 2.0,
+        rect.y() + (rect.height() - th) / 2.0,
+        tw,
+        th,
+    )
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    painter.drawPixmap(target, pixmap, QRectF(0, 0, pw, ph))
+    painter.restore()
 
 
 class ChannelDelegate(QStyledItemDelegate):
-    """Two-line sidebar row: number, channel name and the current programme."""
+    """Two-line sidebar row: number, optional station logo, channel name and current programme."""
+    LOGO_WIDTH = 36
+    LOGO_HEIGHT = 22
+
     def sizeHint(self, option, index):
         metrics = QFontMetrics(option.font)
         return QSize(200, metrics.height() * 2 + 18)
@@ -29,6 +54,7 @@ class ChannelDelegate(QStyledItemDelegate):
         text, option.text = option.text, ""
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, widget)
         painter.save()
+        full_rect = option.rect.adjusted(12, 8, -12, -8)
         rect = option.rect.adjusted(12, 8, -12, -8)
         palette = option.palette
         dim = QColor(palette.color(QPalette.ColorRole.PlaceholderText))
@@ -43,7 +69,17 @@ class ChannelDelegate(QStyledItemDelegate):
             painter.setFont(option.font)
             painter.drawText(QRectF(rect.x(), rect.y(), width, metrics.height()),
                              int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), str(number))
-            rect.setLeft(rect.left() + width + 12)
+            rect.setLeft(rect.left() + width + 10)
+        logo_store = getattr(widget, "logo_store", None)
+        if logo_store is not None and logo_store.available():
+            dark_ui = palette.color(QPalette.ColorRole.Window).lightness() < 128
+            service_ref = index.data(SERVICE_REF_ROLE) or ""
+            pixmap = logo_store.pixmap(service_ref, text, dark_ui=dark_ui)
+            logo_y = full_rect.y() + (full_rect.height() - self.LOGO_HEIGHT) / 2.0
+            draw_logo_pixmap(painter, QRectF(rect.x(), logo_y, self.LOGO_WIDTH, self.LOGO_HEIGHT), pixmap)
+            rect.setLeft(rect.left() + self.LOGO_WIDTH + 8)
+        elif number is not None:
+            rect.setLeft(rect.left() + 2)
         title = QFont(option.font)
         title.setWeight(QFont.Weight.Bold)
         painter.setFont(title)
@@ -66,6 +102,7 @@ class ChannelList(QListWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.logo_store = None
         self.setObjectName("sidebar")
         self.setItemDelegate(ChannelDelegate(self))
         self.setUniformItemSizes(True)
@@ -74,6 +111,17 @@ class ChannelList(QListWidget):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setMouseTracking(True)
         self.currentRowChanged.connect(self.currentIndexChanged)
+
+    def set_logo_store(self, store):
+        self.logo_store = store
+        self.viewport().update()
+
+    def set_service_refs(self, ref_map):
+        for i in range(self.count()):
+            item = self.item(i)
+            uuid = item.data(Qt.ItemDataRole.UserRole)
+            item.setData(SERVICE_REF_ROLE, ref_map.get(uuid, "") if ref_map else "")
+        self.viewport().update()
 
     def addItem(self, text, data=None):
         item = QListWidgetItem(text)
@@ -133,7 +181,7 @@ class Timeline(QWidget):
         self.setMinimumHeight(20)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName("Time-shift position")
+        self.setAccessibleName(self.tr("Time-shift position"))
 
     def set_position(self, available, behind):
         self.available, self.behind = max(0, available), max(0, min(behind, available))
@@ -234,9 +282,9 @@ class FavouriteList(QListWidget):
         group.start()
 
     def gap_widget(self):
-        label = QLabel("Drop here")
+        label = QLabel(self.tr("Drop here"))
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setAccessibleName("Drop favourite here")
+        label.setAccessibleName(self.tr("Drop favourite here"))
         label.setStyleSheet("QLabel { border: 2px dashed palette(highlight); border-radius: 5px; "
                             "color: palette(highlight); background: palette(alternate-base); }")
         return label
@@ -488,7 +536,7 @@ class ProgrammeLabel(QLabel):
         self.full_text = ""
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setAccessibleName("Current programme")
+        self.setAccessibleName(self.tr("Current programme"))
 
     def set_programme(self, text, tooltip):
         self.full_text = text
@@ -511,7 +559,7 @@ class DragHandle(QToolButton):
     def __init__(self, listing, item, name):
         super().__init__()
         self.listing, self.item = listing, item
-        set_button_icon(self, f"Drag {name} to reorder", "list-drag-handle")
+        set_button_icon(self, self.tr("Drag {name} to reorder").format(name=name), "list-drag-handle")
         self.setIconSize(QSize(16, 16))
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.origin = None

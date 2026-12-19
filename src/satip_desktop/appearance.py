@@ -91,8 +91,20 @@ def stylesheet(colors, accent):
         QScrollBar:vertical {{ width: 8px; background: transparent; margin: 2px; }}
         QScrollBar::handle:vertical {{ min-height: 32px; border-radius: 3px; background: {c['border']}; }}
         QScrollBar::handle:vertical:hover {{ background: {c['dim']}; }}
+        QScrollBar:horizontal {{ height: 8px; background: transparent; margin: 2px; }}
+        QScrollBar::handle:horizontal {{ min-width: 32px; border-radius: 3px; background: {c['border']}; }}
+        QScrollBar::handle:horizontal:hover {{ background: {c['dim']}; }}
         QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{
-            height: 0; background: none; }}
+            width: 0; height: 0; background: none; }}
+        QSplitter::handle {{ background: {c['shade']}; }}
+        QSplitter::handle:vertical {{ height: 1px; }}
+        QSplitter::handle:horizontal {{ width: 1px; }}
+        QFrame#guideDetails {{ background: {c['card']}; border-top: 1px solid {c['shade']}; }}
+        QLabel[badge="true"] {{ background: {c['control']}; color: {c['fg']}; border-radius: 9px;
+                               padding: 2px 8px; font-size: 9pt; font-weight: 600; }}
+        QLabel[badge="live"] {{ background: {c['destructive']}; color: #ffffff; border-radius: 9px;
+                               padding: 2px 8px; font-size: 9pt; font-weight: 700; }}
+        QPlainTextEdit#synopsis {{ background: transparent; border: none; padding: 0; color: {c['fg']}; }}
         QMenu {{ background: {c['popover']}; border: 1px solid {c['border']}; border-radius: 12px; padding: 6px; }}
         QMenu::item {{ padding: 7px 24px 7px 12px; border-radius: 6px; color: {c['fg']}; }}
         QMenu::item:selected {{ background: {c['hover']}; }}
