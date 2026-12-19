@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from .config import Connection
 from .backend import API
+from .core.discovery import is_private_lan_ip, is_valid_lan_hostname, validate_description_path
 
 
 def private_json(path, value):
@@ -36,18 +37,27 @@ def private_json(path, value):
 
 
 def source_url(value):
-    if not value:
+    if value == "":
         return ""
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ValueError("Invalid SAT-IP description URL")
+    if ("\\" in value or "?" in value or "#" in value
+            or any(ord(c) < 33 or ord(c) == 127 or c.isspace() for c in value)):
+        raise ValueError("Use the tuner's private LAN HTTP(S) description URL without credentials")
     try:
         parsed = urlsplit(value)
         port = parsed.port
     except ValueError:
         raise ValueError("Invalid SAT-IP description URL") from None
-    if (parsed.scheme not in ("http", "https") or not parsed.hostname or port == 0
+    host = parsed.hostname
+    valid_host = bool(host) and (is_private_lan_ip(host) or is_valid_lan_hostname(host))
+    if (parsed.scheme not in ("http", "https") or not valid_host
+            or parsed.netloc.endswith(":")
+            or (port is not None and not 1 <= port <= 65535)
             or parsed.username is not None or parsed.password is not None
-            or parsed.fragment or parsed.query or len(value) > 2048 or "\\" in value
-            or any(ord(c) < 33 for c in value)):
-        raise ValueError("Use the tuner's HTTP(S) description URL without credentials")
+            or parsed.fragment or parsed.query
+            or not validate_description_path(parsed.path)):
+        raise ValueError("Use the tuner's private LAN HTTP(S) description URL without credentials")
     return value
 
 

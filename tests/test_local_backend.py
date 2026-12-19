@@ -99,11 +99,53 @@ class LocalBackendTests(unittest.TestCase):
         private_json(path, {"value": 1})
         self.assertEqual(json.loads(path.read_text()), {"value": 1})
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        for value in ("file:///etc/passwd", "http://user:pass@tuner/desc.xml", "http://host:99999/a",
-                      "http://host/desc.xml\n", "http://host/desc.xml#fragment"):
-            with self.assertRaises(ValueError):
-                source_url(value)
-        self.assertEqual(source_url("http://192.0.2.1:8080/desc.xml"), "http://192.0.2.1:8080/desc.xml")
+        for value in (
+            123,
+            None,
+            "file:///etc/passwd",
+            "http://user:pass@tuner/desc.xml",
+            "http://@192.168.1.2:49000/satipdesc.xml",
+            "http://:@192.168.1.2:49000/satipdesc.xml",
+            "http://host:0/desc.xml",
+            "http://host:99999/a",
+            "http://192.168.1.2:/desc.xml",
+            "http://host/desc.xml\n",
+            "http://host/desc.xml#fragment",
+            "http://host/desc.xml?token=1",
+            "http://host/desc.xml?",
+            "http://192.168.1.2",
+            "http://192.168.1.2/",
+            "http://192.168.1.2/../secret.xml",
+            "http://127.0.0.1:49000/satipdesc.xml",
+            "http://[::1]:49000/satipdesc.xml",
+            "http://[::ffff:127.0.0.1]:49000/satipdesc.xml",
+            "http://[::ffff:8.8.8.8]:49000/satipdesc.xml",
+            "http://localhost:49000/satipdesc.xml",
+            "http://sub.localhost:49000/satipdesc.xml",
+            "http://169.254.169.254/latest/meta-data",
+            "http://8.8.8.8:49000/satipdesc.xml",
+            "http://0.0.0.0:49000/satipdesc.xml",
+            "http://224.0.0.1:49000/satipdesc.xml",
+            "http://255.255.255.255:49000/satipdesc.xml",
+            "http://127.1:49000/satipdesc.xml",
+            "http://2130706433:49000/satipdesc.xml",
+            "http://0x7f000001:49000/satipdesc.xml",
+            "http://0177.0.0.1:49000/satipdesc.xml",
+        ):
+            with self.subTest(url=value):
+                with self.assertRaises(ValueError):
+                    source_url(value)
+        for valid in (
+            "",
+            "http://192.0.2.1:8080/desc.xml",
+            "http://192.168.178.1:49000/satipdesc.xml",
+            "http://fritz.box:49000/satipdesc.xml",
+            "http://10.0.0.5:8875/desc.xml",
+            "http://[fd00::1]:8080/desc.xml",
+            "https://192.168.178.1:49443/satipdesc.xml",
+        ):
+            with self.subTest(url=valid):
+                self.assertEqual(source_url(valid), valid)
 
     def test_nonprivate_or_linked_credentials_are_refused(self):
         self.backend.prepare()

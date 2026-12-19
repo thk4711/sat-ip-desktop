@@ -10,27 +10,67 @@ import urllib.request
 import uuid
 
 DEVICE = "urn:ses-com:device:SatIPServer:1"
-PORTS = (80, 8080, 38400)
 MAX_DESCRIPTION = 65536
+_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]+")
+_HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def is_private_lan_ip(value, *, ipv4_only=False):
+    """Return True when value is a private LAN IP literal, excluding loopback/link-local/etc."""
+    try:
+        ip = ipaddress.IPv4Address(value) if ipv4_only else ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (ip.is_private and not ip.is_loopback and not ip.is_link_local
+            and not ip.is_unspecified and not ip.is_multicast and not ip.is_reserved)
+
+
+def is_valid_lan_hostname(value):
+    """Return True for a non-localhost DNS hostname that is not an IP literal."""
+    if not isinstance(value, str) or not value or len(value) > 253:
+        return False
+    host = value.rstrip(".").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    try:
+        socket.inet_aton(host)
+        return False
+    except OSError:
+        pass
+    return all(_HOST_LABEL_RE.fullmatch(label) for label in host.split("."))
+
+
+def validate_description_path(path):
+    return bool(_PATH_RE.fullmatch(path)) and ".." not in path
 
 
 def description_url(value):
     if not isinstance(value, str) or len(value) > 512:
         raise ValueError("Invalid SAT-IP description URL")
+    if ("\\" in value or "?" in value or "#" in value
+            or any(ord(c) < 33 or ord(c) == 127 or c.isspace() for c in value)):
+        raise ValueError("Use a private LAN IPv4 HTTP description URL without credentials")
     try:
         address = urllib.parse.urlsplit(value)
-        host = ipaddress.IPv4Address(address.hostname)
-        port = address.port or 80
+        port = 80 if address.port is None else address.port
     except ValueError:
-        raise ValueError("Use a private LAN IPv4 HTTP description URL") from None
-    if (address.scheme != "http" or not host.is_private or host.is_loopback
-            or host.is_link_local or host.is_unspecified or host.is_multicast
-            or address.username or address.password or address.fragment or address.query
-            or port not in PORTS or address.port == 0
-            or not re.fullmatch(r"/[A-Za-z0-9_./-]+", address.path) or ".." in address.path
-            or any(c.isspace() for c in value)):
-        raise ValueError("Use a private LAN HTTP description URL on port 80, 8080 or 38400")
-    return urllib.parse.urlunsplit(("http", str(host) + (f":{port}" if port != 80 else ""), address.path, "", ""))
+        raise ValueError("Use a private LAN IPv4 HTTP description URL without credentials") from None
+    if (address.scheme != "http" or not address.hostname or address.netloc.endswith(":")
+            or not is_private_lan_ip(address.hostname, ipv4_only=True)
+            or address.username is not None or address.password is not None
+            or address.fragment or address.query
+            or not 1 <= port <= 65535
+            or not validate_description_path(address.path)):
+        raise ValueError("Use a private LAN IPv4 HTTP description URL without credentials")
+    host = str(ipaddress.IPv4Address(address.hostname))
+    return urllib.parse.urlunsplit(("http", host + (f":{port}" if port != 80 else ""), address.path, "", ""))
 
 
 def server_identity(value):

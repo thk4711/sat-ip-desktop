@@ -6,7 +6,12 @@ import time
 from satip_desktop.core.discovery import describe, interfaces, local_targets
 
 
-ENDPOINTS = ((38400, "/description.xml"), (80, "/desc.xml"))
+ENDPOINTS = (
+    (38400, "/description.xml"),
+    (80, "/desc.xml"),
+    (8080, "/desc.xml"),
+    (49000, "/satipdesc.xml"),
+)
 
 
 def search_servers(cancelled, progress):
@@ -21,10 +26,13 @@ def search_servers(cancelled, progress):
 
     def probe(address):
         for port, path in ENDPOINTS:
-            if cancelled.is_set() or time.monotonic() >= deadline:
+            if cancelled.is_set():
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return None
             try:
-                with socket.create_connection((address, port), timeout=.35):
+                with socket.create_connection((address, port), timeout=min(.35, remaining)):
                     pass
                 if cancelled.is_set() or time.monotonic() >= deadline:
                     return None

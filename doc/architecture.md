@@ -25,7 +25,7 @@ clients using the physical tuner.
 
 Discovery first uses backend SSDP. `discovery.py` adds cancellable HTTP probing
 of at most 254 addresses on directly attached private IPv4 subnets of /24 or
-smaller, excluding local addresses, at two conventional description endpoints.
+smaller, excluding local addresses, at common description endpoints.
 This reads metadata, not TV streams. Other networks/endpoints need an explicit URL.
 
 ## Player and interface
