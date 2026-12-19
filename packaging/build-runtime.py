@@ -49,9 +49,21 @@ def build(source, output):
             owner = result.strip().split(" owned by ", 1)[1]
             record = package_records[owner]
             origins[record["o"]] = record["V"]
+        distfiles_cache = output / "distfiles"
+        distfiles_cache.mkdir(exist_ok=True)
+        previous_archive = output / "runtime-build-sources.tar.gz"
+        if previous_archive.is_file():
+            with tarfile.open(previous_archive) as previous:
+                for member in previous:
+                    if member.isfile() and member.name.startswith("distfiles/"):
+                        name = Path(member.name).name
+                        target = distfiles_cache / name
+                        if member.name == "distfiles/" + name and not target.exists():
+                            with previous.extractfile(member) as src, target.open("wb") as dst:
+                                shutil.copyfileobj(src, dst)
         distfiles = work / "distfiles"
         distfiles.mkdir()
-        environment = {**os.environ, "SRCDEST": str(distfiles), "REPODEST": str(work / "packages")}
+        environment = {**os.environ, "SRCDEST": str(distfiles_cache), "REPODEST": str(work / "packages")}
         for origin, version in sorted(origins.items()):
             recipes = [aports / section / origin for section in ("main", "community")
                        if (aports / section / origin / "APKBUILD").is_file()]
@@ -64,6 +76,13 @@ def build(source, output):
             if recipe_version != version:
                 raise ValueError("Alpine package/source mismatch: " + origin + " " + version + " != " + recipe_version)
             command("abuild", "-F", "fetch", "verify", cwd=recipe, env=environment)
+            names = subprocess.check_output(
+                ["bash", "-c", ". ./APKBUILD; printf '%s\n' \"$sha512sums\""],
+                cwd=recipe, text=True)
+            for line in names.splitlines():
+                parts = line.split()
+                if len(parts) == 2 and (distfiles_cache / parts[1]).is_file():
+                    shutil.copy2(distfiles_cache / parts[1], distfiles / parts[1])
         runtime = next(work.glob("type2-runtime-*"))
         runtime_pin = next(pin for pin in pins if pin["name"] == "runtime-sources.tar.gz")
         runtime_revision = runtime_pin["url"].rsplit("/", 1)[1]

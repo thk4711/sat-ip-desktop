@@ -6,18 +6,23 @@ coverage, not a legal opinion or a promise of byte-identical rebuilds.
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 
 
-SEEDS = ("python3.13", "python3.13-minimal", "libpython3.13-stdlib",
-         "libpython3.13-minimal", "ffmpeg", "fonts-dejavu-core",
-         "fonts-cantarell", "dtv-scan-tables")
+SEEDS = ("ffmpeg", "fonts-dejavu-core", "fonts-cantarell", "dtv-scan-tables")
+TRANSIENT_APT = re.compile(
+    r"(?:50[0234]|429|Temporary failure|Connection reset|Could not connect|Failed to fetch)",
+    re.IGNORECASE,
+)
+SNAPSHOT_URI = re.compile(r"^https?://snapshot\.debian\.org/archive/[^/]+/([0-9]{8}T[0-9]{6}Z)/?$")
 QT_MODULES = {
     "Core": "qtbase", "Concurrent": "qtbase", "DBus": "qtbase",
     "Gui": "qtbase", "Network": "qtbase", "OpenGL": "qtbase",
@@ -39,6 +44,35 @@ def run(*args, cwd=None):
     if result.returncode:
         raise RuntimeError("Command failed: " + " ".join(args) + "\n" + result.stdout + result.stderr)
     return result.stdout
+
+
+def run_apt(*args, cwd=None, attempts=3):
+    for attempt in range(1, attempts + 1):
+        try:
+            return run("apt-get", *args, cwd=cwd)
+        except RuntimeError as error:
+            if attempt >= attempts or not TRANSIENT_APT.search(str(error)):
+                raise
+            time.sleep(2 * attempt)
+
+
+def debian_snapshot(sources_path=Path("/etc/apt/sources.list.d/debian.sources")):
+    uris = []
+    for line in sources_path.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("URIs:"):
+            uris.extend(stripped.split(":", 1)[1].split())
+    if not uris:
+        raise ValueError("No APT repository URIs found in " + str(sources_path))
+    timestamps = set()
+    for uri in uris:
+        match = SNAPSHOT_URI.match(uri)
+        if not match:
+            raise ValueError("Unpinned Debian APT repository URI: " + uri)
+        timestamps.add(match[1])
+    if len(timestamps) != 1:
+        raise ValueError("Mismatched Debian APT snapshot timestamps: " + ", ".join(sorted(timestamps)))
+    return {"timestamp": timestamps.pop(), "uris": uris}
 
 
 def owner(path):
@@ -121,13 +155,35 @@ def check_qt_sources(pyside, pins):
             raise ValueError("Review ICU source pin for " + path.name)
 
 
+def check_python_source(app, pins, version=None):
+    expected = pins.get("python_version")
+    if not expected:
+        raise ValueError("Missing python_version in source pins")
+    if version is None:
+        env = {**os.environ, "PYTHONHOME": str(app / "usr"), "LD_LIBRARY_PATH": str(app / "usr/lib")}
+        result = subprocess.run(
+            [str(app / "usr/bin/python3.13"), "-s", "-c", "import platform; print(platform.python_version())"],
+            capture_output=True, text=True, env=env,
+        )
+        if result.returncode:
+            raise RuntimeError("Bundled Python version check failed: " + result.stderr)
+        version = result.stdout.strip()
+    if version != expected:
+        raise ValueError(f"Bundled Python version mismatch: {version} != {expected}")
+    archive_name = f"Python-{expected}.tar.xz"
+    if not any(pin["name"] == archive_name and not pin.get("runtime") for pin in pins.get("archives", [])):
+        raise ValueError("Missing pinned Python source archive: " + archive_name)
+
+
 def collect(app, source, cache, output):
     licences = app / "usr/share/licenses"
     cache.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     pins = json.loads((source / "packaging/source-pins.json").read_text())
+    snapshot = debian_snapshot()
     pyside = app / "usr/lib/python3.13/site-packages/PySide6"
     check_qt_sources(pyside, pins)
+    check_python_source(app, pins)
     native = json.loads((app / "usr/share/satip-desktop/native-inventory.json").read_text())
     packages = set(SEEDS)
     for record in native["bundled"].values():
@@ -137,7 +193,7 @@ def collect(app, source, cache, output):
     shutil.copytree(source / "licenses", licences / "satip-desktop", dirs_exist_ok=True)
     shutil.copy2(source / "THIRD_PARTY.md", licences / "THIRD_PARTY.md")
     binaries, sources = [], {}
-    run("apt-get", "update")
+    run_apt("update")
     for package in sorted(packages):
         fields = run("dpkg-query", "-W", "-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}", package).split("\t")
         binary, version, source_name, source_version = fields
@@ -150,10 +206,10 @@ def collect(app, source, cache, output):
         if key not in sources:
             folder = cache / "debian" / (source_name + "-" + hashlib.sha256(source_version.encode()).hexdigest()[:12])
             folder.mkdir(parents=True, exist_ok=True)
-            # APT verifies against signed repository metadata. Exact versions only;
+            # APT verifies against signed snapshot metadata. Exact versions only;
             # no fallback to latest if the installed version has disappeared.
             print("Collecting Debian source:", source_name, source_version, flush=True)
-            run("apt-get", "source", "--download-only", "--only-source", source_name + "=" + source_version, cwd=folder)
+            run_apt("source", "--download-only", "--only-source", source_name + "=" + source_version, cwd=folder)
             dsc = list(folder.glob("*.dsc"))
             if len(dsc) != 1:
                 raise ValueError("Expected exactly one .dsc for " + source_name)
@@ -180,7 +236,8 @@ def collect(app, source, cache, output):
     runtime_build = json.loads((runtime / "runtime-build.json").read_text())
     archives.append(dict(name=runtime_archive.name, path=runtime_archive.relative_to(cache).as_posix(),
                          sha256=digest(runtime_archive), size=runtime_archive.stat().st_size))
-    manifest = dict(schema=1, debian_binaries=binaries, debian_sources=list(sources.values()),
+    manifest = dict(schema=1, debian_snapshot=snapshot, debian_binaries=binaries,
+                    debian_sources=list(sources.values()),
                     upstream_sources=archives, runtime_build=runtime_build,
                     review="Source coverage checked mechanically; review THIRD_PARTY.md before publication.")
     target = output / "dependency-sources.json"

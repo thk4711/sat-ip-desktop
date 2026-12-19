@@ -11,8 +11,13 @@ chmod 0755 "$app"
 mkdir -p "$app/usr/bin" "$app/usr/lib/python3.13/site-packages" "$app/usr/share/satip-desktop" /output
 curl -fL --retry 3 https://codeload.github.com/tvheadend/tvheadend/tar.gz/37453bc3fe5f9e10f3428ebb1abdc613f8b07186 -o tvheadend.tar.gz
 echo '0ced1ea6ce8b78ac9bfc7e6e8cdc908a57840d25276b5248039661483faad705  tvheadend.tar.gz' | sha256sum -c -
+builder_id="$(cat /etc/debian_version):${DEBIAN_SNAPSHOT:-unpinned}"
+tvh_dir=/build/tvheadend-37453bc3fe5f9e10f3428ebb1abdc613f8b07186
+if [[ -d "$tvh_dir/build.linux" && "$(cat "$tvh_dir/build.linux/.builder-id" 2>/dev/null || true)" != "$builder_id" ]]; then
+    rm -rf "$tvh_dir/build.linux"
+fi
 tar -xf tvheadend.tar.gz
-cd /build/tvheadend-37453bc3fe5f9e10f3428ebb1abdc613f8b07186
+cd "$tvh_dir"
 python3 /source/packaging/patch-tvheadend.py .
 ./configure --prefix=/usr --python=python3 --disable-linuxdvb --disable-satip_server \
     --disable-hdhomerun_client --disable-hdhomerun_server --disable-hdhomerun_static --disable-iptv --disable-tsfile \
@@ -22,20 +27,30 @@ python3 /source/packaging/patch-tvheadend.py .
     --disable-cardclient --disable-cwc --disable-cccam --disable-capmt --disable-constcw \
     --disable-tvhcsa --disable-ddci --disable-pcloud_cache --enable-bundle --nowerror
 make -j"${BUILD_JOBS:-4}"
+printf '%s\n' "$builder_id" > build.linux/.builder-id
 cp build.linux/tvheadend "$app/usr/bin/tvheadend"
 cd /build
-mkdir -p wheels
-python3 -m pip download --require-hashes --only-binary=:all: --no-deps \
-    -r /source/packaging/requirements-appimage.txt -d wheels
-python3 -m pip install --break-system-packages --no-compile --no-deps --no-index \
-    --target "$app/usr/lib/python3.13/site-packages" wheels/*.whl
-cp /usr/bin/python3.13 "$app/usr/bin/"
+cp /opt/python3.13/bin/python3.13 "$app/usr/bin/"
 cp /usr/bin/ffmpeg "$app/usr/bin/"
 # libmpv's libav libraries do not provide the FFmpeg capture executable.
 muxers=$(ffmpeg -hide_banner -muxers 2>/dev/null)
 grep -E ' E +segment +' <<<"$muxers"
 grep -E ' E +mpegts +' <<<"$muxers"
-cp -a /usr/lib/python3.13/. "$app/usr/lib/python3.13/"
+cp -a /opt/python3.13/lib/python3.13/. "$app/usr/lib/python3.13/"
+rm -rf "$app/usr/lib/python3.13/site-packages" \
+    "$app/usr/lib/python3.13/ensurepip" \
+    "$app/usr/lib/python3.13/test" \
+    "$app/usr/lib/python3.13/idlelib" \
+    "$app/usr/lib/python3.13/tkinter" \
+    "$app/usr/lib/python3.13/turtledemo" \
+    "$app/usr/lib/python3.13"/config-3.13-*
+find "$app/usr/lib/python3.13" -type d -name __pycache__ -exec rm -rf {} +
+mkdir -p "$app/usr/lib/python3.13/site-packages"
+mkdir -p wheels
+python3 -m pip download --require-hashes --only-binary=:all: --no-deps \
+    -r /source/packaging/requirements-appimage.txt -d wheels
+python3 -m pip install --no-compile --no-deps --no-index \
+    --target "$app/usr/lib/python3.13/site-packages" wheels/*.whl
 cp -a /source/src/satip_desktop "$app/usr/lib/python3.13/site-packages/"
 cp /source/packaging/AppRun "$app/AppRun"
 chmod 0755 "$app/AppRun"
@@ -44,13 +59,14 @@ cp /source/src/satip_desktop/assets/satip-desktop.svg "$app/"
 ln -s satip-desktop.svg "$app/.DirIcon"
 mkdir -p "$app/usr/share/fonts" "$app/usr/share/dvb" "$app/usr/share/licenses"
 cp /usr/share/fonts/truetype/dejavu/DejaVuSans{,-Bold}.ttf "$app/usr/share/fonts/"
-cp /usr/share/fonts/opentype/cantarell/Cantarell-VF.otf "$app/usr/share/fonts/"
+cp /usr/share/fonts/opentype/cantarell/Cantarell-*.otf "$app/usr/share/fonts/"
 cp /source/packaging/fonts.conf "$app/usr/share/fonts/"
 cp -a /usr/share/dvb/dvb-s "$app/usr/share/dvb/"
 cp /source/LICENSE "$app/usr/share/licenses/satip-desktop-MIT.txt"
-cp /build/tvheadend-37453bc3fe5f9e10f3428ebb1abdc613f8b07186/LICENSE.md "$app/usr/share/licenses/tvheadend.txt"
+cp /opt/python3.13/share/licenses/python3.13/LICENSE "$app/usr/share/licenses/python3.13-PSF.txt"
+cp "$tvh_dir/LICENSE.md" "$app/usr/share/licenses/tvheadend.txt"
 cp /source/src/satip_desktop/assets/icons/COPYING "$app/usr/share/licenses/adwaita-icon-theme.txt"
-for package in fonts-dejavu-core fonts-cantarell dtv-scan-tables python3.13 python3.13-minimal libpython3.13-stdlib ffmpeg; do
+for package in fonts-dejavu-core fonts-cantarell dtv-scan-tables ffmpeg; do
     if test -f "/usr/share/doc/$package/copyright"; then
         cp "/usr/share/doc/$package/copyright" "$app/usr/share/licenses/$package.txt"
     fi

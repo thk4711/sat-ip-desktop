@@ -131,7 +131,52 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(pin['url'].startswith('https://'))
             self.assertNotIn(pin['name'], names)
             names.add(pin['name'])
-        self.assertTrue({'runtime-sources.tar.gz', 'fuse-3.15.0.tar.xz', 'squashfuse-0.5.2.tar.gz'} <= names)
+        self.assertTrue({'runtime-sources.tar.gz', 'fuse-3.15.0.tar.xz', 'squashfuse-0.5.2.tar.gz',
+                         f"Python-{pins['python_version']}.tar.xz"} <= names)
+
+    def test_debian_snapshot_requires_pinned_matching_uris(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sources = Path(directory) / 'debian.sources'
+            sources.write_text(
+                'Types: deb deb-src\n'
+                'URIs: http://snapshot.debian.org/archive/debian/20261218T000000Z\n'
+                'Suites: bookworm\n\n'
+                'Types: deb deb-src\n'
+                'URIs: http://snapshot.debian.org/archive/debian-security/20261218T000000Z\n'
+                'Suites: bookworm-security\n'
+            )
+            info = SOURCE['debian_snapshot'](sources)
+            self.assertEqual(info['timestamp'], '20261218T000000Z')
+            self.assertEqual(len(info['uris']), 2)
+            sources.write_text('Types: deb\nURIs: http://deb.debian.org/debian\n')
+            with self.assertRaisesRegex(ValueError, 'Unpinned Debian APT'):
+                SOURCE['debian_snapshot'](sources)
+            sources.write_text(
+                'URIs: http://snapshot.debian.org/archive/debian/20261218T000000Z\n'
+                'URIs: http://snapshot.debian.org/archive/debian-security/20261217T000000Z\n'
+            )
+            with self.assertRaisesRegex(ValueError, 'Mismatched Debian APT snapshot'):
+                SOURCE['debian_snapshot'](sources)
+
+    def test_python_source_pin_check_fails_closed(self):
+        pins = {'python_version': '3.13.18', 'archives': [{'name': 'Python-3.13.18.tar.xz'}]}
+        SOURCE['check_python_source'](Path('/unused'), pins, version='3.13.18')
+        with self.assertRaisesRegex(ValueError, 'Bundled Python version mismatch'):
+            SOURCE['check_python_source'](Path('/unused'), pins, version='3.13.5')
+        with self.assertRaisesRegex(ValueError, 'Missing pinned Python source archive'):
+            SOURCE['check_python_source'](Path('/unused'), {'python_version': '3.13.18', 'archives': []}, version='3.13.18')
+
+    def test_run_apt_retries_transient_snapshot_errors_only(self):
+        transient = subprocess.CompletedProcess([], 100, '', 'E: Failed to fetch ... 503 Service Unavailable')
+        success = subprocess.CompletedProcess([], 0, 'ok', '')
+        with patch('subprocess.run', side_effect=[transient, success]) as run, patch('time.sleep'):
+            self.assertEqual(SOURCE['run_apt']('update', attempts=3), 'ok')
+            self.assertEqual(run.call_count, 2)
+        missing = subprocess.CompletedProcess([], 100, '', 'E: Unable to find a source package for foo')
+        with patch('subprocess.run', return_value=missing) as run, patch('time.sleep'):
+            with self.assertRaises(RuntimeError):
+                SOURCE['run_apt']('source', 'foo=1', attempts=3)
+            self.assertEqual(run.call_count, 1)
 
 
 class AssetVerificationTests(unittest.TestCase):
@@ -161,7 +206,8 @@ class AssetVerificationTests(unittest.TestCase):
             'debian/test.tar.gz': b'debian', 'runtime/runtime-build-sources.tar.gz': runtime_archive.read_bytes(),
             'dependency-sources.json': (self.output / 'dependency-sources.json').read_bytes()})
         names = ('THIRD_PARTY.md', 'common/GPL-3', 'common/LGPL-3', 'satip-desktop-MIT.txt',
-                 'tvheadend.txt', 'AppImage-runtime-MIT.txt', 'adwaita-icon-theme.txt', 'libtest_amd64.txt')
+                 'python3.13-PSF.txt', 'tvheadend.txt', 'AppImage-runtime-MIT.txt',
+                 'adwaita-icon-theme.txt', 'libtest_amd64.txt')
         self.notices = {'licenses/' + n: b'notice' for n in names}
         archive(self.output / 'LICENSES.tar.gz', self.notices)
         for name in ('THIRD_PARTY.md', 'BUILD-PACKAGES.txt', 'requirements-appimage.txt'):

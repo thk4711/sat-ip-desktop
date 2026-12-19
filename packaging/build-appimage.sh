@@ -33,10 +33,11 @@ docker run --rm --network=bridge \
     -e OUTPUT_UID="$(id -u)" -e OUTPUT_GID="$(id -g)" \
     -v "$context:/source:ro" -v "$cache/runtime-release:/output" \
     satip-desktop-runtime:alpine321 python3 /source/packaging/build-runtime.py /source /output
-docker build -t satip-desktop-builder:debian13 -f "$root/packaging/Dockerfile" "$context"
+docker build --build-arg BUILD_JOBS="${BUILD_JOBS:-4}" \
+    -t satip-desktop-builder:debian12 -f "$root/packaging/Dockerfile" "$context"
 docker run --rm --network=bridge \
     -e OUTPUT_UID="$(id -u)" -e OUTPUT_GID="$(id -g)" -e BUILD_JOBS="${BUILD_JOBS:-4}" \
     -v "$context:/source:ro" -v "$out:/output" -v "$cache:/build" \
-    satip-desktop-builder:debian13 bash /source/packaging/build-in-container.sh
+    satip-desktop-builder:debian12 bash /source/packaging/build-in-container.sh
 echo "AppImage and build inventory: $out"
 echo "Staged source retained for inspection: $context"

@@ -1,6 +1,12 @@
 {
   "qt_version": "6.12.0",
+  "python_version": "3.13.18",
   "archives": [
+    {
+      "name": "Python-3.13.18.tar.xz",
+      "url": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
+      "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68"
+    },
     {
       "name": "qtbase-everywhere-src-6.12.0.tar.xz",
       "url": "https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/qtbase-everywhere-src-6.12.0.tar.xz",

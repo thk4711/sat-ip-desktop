@@ -31,11 +31,10 @@ jobs:
         working-directory: dist/appimage
         run: sha256sum -c SHA256SUMS
       - name: Check bundled runtime and backend (no tuner)
-        # Ubuntu's host glibc may be older than the Debian 13 payload baseline.
         run: |
           docker run --rm --network=none \
             -v "$PWD/dist/appimage:/artifact:ro" \
-            satip-desktop-builder:debian13 bash -eu -c '
+            satip-desktop-builder:debian12 bash -eu -c '
               export XDG_CONFIG_HOME=/tmp/config XDG_DATA_HOME=/tmp/data XDG_CACHE_HOME=/tmp/cache
               image=$(find /artifact -maxdepth 1 -name "*.AppImage" -print -quit)
               "$image" --appimage-extract-and-run --check-runtime

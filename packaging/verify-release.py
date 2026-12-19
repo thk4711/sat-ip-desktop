@@ -89,8 +89,9 @@ def verify(output, checkout=None, release=False):
             raise ValueError("Archived dependency manifest mismatch")
     licences = archive_hashes(output / "LICENSES.tar.gz")
     for name in ("licenses/THIRD_PARTY.md", "licenses/common/GPL-3", "licenses/common/LGPL-3",
-                 "licenses/satip-desktop-MIT.txt", "licenses/tvheadend.txt",
-                 "licenses/AppImage-runtime-MIT.txt", "licenses/adwaita-icon-theme.txt"):
+                 "licenses/satip-desktop-MIT.txt", "licenses/python3.13-PSF.txt",
+                 "licenses/tvheadend.txt", "licenses/AppImage-runtime-MIT.txt",
+                 "licenses/adwaita-icon-theme.txt"):
         if name not in licences:
             raise ValueError("Missing release licence text: " + name)
     for binary in dependencies["debian_binaries"]:

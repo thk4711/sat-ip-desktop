@@ -103,7 +103,10 @@ class BuildScriptTests(unittest.TestCase):
         self.assertEqual((staging[0] / "staged").read_text(), str(self.checkout))
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual([call[0] for call in calls], ["info", "build", "run", "build", "run"])
+        self.assertIn("BUILD_JOBS=2", calls[-2])
+        self.assertIn("satip-desktop-builder:debian12", calls[-2])
         self.assertIn("BUILD_JOBS=2", calls[-1])
+        self.assertIn("satip-desktop-builder:debian12", calls[-1])
         self.assertIn(str(self.root / "custom output") + ":/output", calls[-1])
         self.assertIn(str(staging[0]) + ":/source:ro", calls[-1])
 
