@@ -1,0 +1,147 @@
+app-id: io.github.satip_desktop.SatipDesktop
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: satip-desktop
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  - --own-name=org.mpris.MediaPlayer2.satip_desktop
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --env=SATIP_APPDIR=/app
+  - --env=QT_QPA_PLATFORMTHEME=xdgdesktopportal
+modules:
+  - name: tvheadend
+    buildsystem: simple
+    build-commands:
+      - python3 patch-tvheadend.py .
+      - >-
+        ./configure --prefix=/app/usr --python=python3 --disable-linuxdvb --disable-satip_server
+        --disable-hdhomerun_client --disable-hdhomerun_server --disable-hdhomerun_static
+        --disable-iptv --disable-tsfile --disable-dvbscan --disable-timeshift
+        --disable-avahi --disable-dbus_1 --disable-libav --disable-ffmpeg_static
+        --disable-libx264 --disable-libx265 --disable-libvpx --disable-libtheora
+        --disable-libvorbis --disable-libopus --disable-cardclient --disable-cwc
+        --disable-cccam --disable-capmt --disable-constcw --disable-tvhcsa
+        --disable-ddci --disable-pcloud_cache --enable-bundle --nowerror
+      - make -j"$FLATPAK_BUILDER_N_JOBS"
+      - install -Dm755 build.linux/tvheadend /app/usr/bin/tvheadend
+      - install -Dm644 LICENSE.md /app/usr/share/licenses/tvheadend.txt
+    sources:
+      - type: archive
+        archive-type: tar-gzip
+        url: https://codeload.github.com/tvheadend/tvheadend/tar.gz/37453bc3fe5f9e10f3428ebb1abdc613f8b07186
+        sha256: 0ced1ea6ce8b78ac9bfc7e6e8cdc908a57840d25276b5248039661483faad705
+      - type: file
+        path: ../patch-tvheadend.py
+
+  - name: dtv-scan-tables
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/usr/share/dvb/dvb-s
+      - cp -a dvb-s/. /app/usr/share/dvb/dvb-s/
+    sources:
+      - type: git
+        url: https://git.linuxtv.org/dtv-scan-tables.git
+        commit: 9d31c27b30b8a485afb3949bd9053c0c3a112525
+
+  - name: libass
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dtests=false
+      - -Dopengl=enabled
+      - -Dvulkan=enabled
+      - -Dshaderc=enabled
+      - -Dlcms=enabled
+      - -Dlibdovi=disabled
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.360.1
+        commit: cee9b076f2c63104ccfd497fa79c39a867293ec4
+
+  - name: libXpresent
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://xorg.freedesktop.org/releases/individual/lib/libXpresent-1.0.2.tar.xz
+        sha256: 4e5b21b4812206a4b223013606ae31170502c1043038777a1ef8f70c09d37602
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dwayland=enabled
+      - -Dx11=enabled
+      - -Dgl=enabled
+      - -Degl=enabled
+      - -Dvaapi=enabled
+      - -Dpulse=enabled
+      - -Dpipewire=enabled
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.39.0.tar.gz
+        sha256: 2ca92437affb62c2b559b4419ea4785c70d023590500e8a52e95ea3ab4554683
+
+  - name: python-deps
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://$PWD" --prefix=/app --no-build-isolation --no-deps PySide6-Essentials shiboken6 python-mpv
+    sources:
+      - type: file
+        only-arches:
+          - x86_64
+        url: https://files.pythonhosted.org/packages/7b/3c/7597d8dcb36aa8315427635ec6ec9d850ffbad4ce78b9118ac854889f2d3/pyside6_essentials-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl
+        sha256: 16f4b5e41daf49235ae048458243da9efe5f3d8040f9cc5aa454ce69893d3bd9
+      - type: file
+        only-arches:
+          - x86_64
+        url: https://files.pythonhosted.org/packages/49/c2/a04fa003b4360e99d8e3fc2829abacf37396ace63ea1cd616402209ec7c6/shiboken6-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl
+        sha256: 3bde565bb0890044b5c7f63808adddede5abc241e9395a2bfed61919884d6240
+      - type: file
+        only-arches:
+          - aarch64
+        url: https://files.pythonhosted.org/packages/5e/4e/f4fd4c016719be832ec49d3c87940459e87fd666179a0a199a3998d07916/pyside6_essentials-6.12.0-cp310-abi3-manylinux_2_39_aarch64.whl
+        sha256: 08c5841063fc1df69b7fa1ee405f539e66576a83fc48004be3e2c5e35ccbfa69
+      - type: file
+        only-arches:
+          - aarch64
+        url: https://files.pythonhosted.org/packages/97/ca/a4415e6218e0dff764fe2b2d30db2fc8f499a08ace07634232ade3f73adc/shiboken6-6.12.0-cp310-abi3-manylinux_2_39_aarch64.whl
+        sha256: ff72a72b3277b418902d562b987b33a6f6818bed9fe40a49d634d09bc67f620e
+      - type: file
+        url: https://files.pythonhosted.org/packages/22/f3/4c632eaacebfc62ab9414586137aecf6c0ea2a1e99708cf5a4c0dec13ae0/python_mpv-1.0.8-py3-none-any.whl
+        sha256: b5296403e990fb7348df4ca2211937a030f524bf638657bda7e45a00bc2df0cd
+
+  - name: satip-desktop
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --no-index --no-build-isolation --no-deps --prefix=/app .
+      - install -Dm644 packaging/flatpak/io.github.satip_desktop.SatipDesktop.desktop /app/share/applications/io.github.satip_desktop.SatipDesktop.desktop
+      - install -Dm644 packaging/flatpak/io.github.satip_desktop.SatipDesktop.metainfo.xml /app/share/metainfo/io.github.satip_desktop.SatipDesktop.metainfo.xml
+      - install -Dm644 src/satip_desktop/assets/satip-desktop.svg /app/share/icons/hicolor/scalable/apps/io.github.satip_desktop.SatipDesktop.svg
+      - install -Dm644 LICENSE /app/usr/share/licenses/satip-desktop-MIT.txt
+      - install -Dm644 THIRD_PARTY.md /app/usr/share/licenses/THIRD_PARTY.md
+    sources:
+      - type: dir
+        path: ../..

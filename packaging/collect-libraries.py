@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -10,12 +11,25 @@ import sys
 
 
 MAX_GLIBC = (2, 36)
+MAX_GLIBC_BY_ARCH = {
+    "x86_64": (2, 36),
+    "aarch64": (2, 41),
+}
+MULTIARCH_BY_ARCH = {
+    "x86_64": "x86_64-linux-gnu",
+    "aarch64": "aarch64-linux-gnu",
+}
 HOST = re.compile(
     r"^(?:ld-linux|lib(?:c|m|pthread|dl|rt|resolv|util|stdc\+\+|gcc_s|z|expat)\.so"
     r"|libnss_|lib(?:GL|EGL|GLX|GLdispatch|GLES|drm|gbm)"
     r"|libwayland-(?:client|server)\.so"
     r"|libX11(?:-xcb)?\.so|libXext\.so"
     r"|libxcb(?:-(?:dri2|dri3|glx|present|randr|shm|sync|xfixes))?\.so)"
+)
+# Hardware-decoding loader libraries must match the host's Mesa/GPU drivers when
+# installed, while remaining available as per-library fallbacks on minimal hosts.
+FALLBACK = re.compile(
+    r"^(?:libva(?:-drm|-wayland|-x11)?|libvdpau|libvulkan)\.so"
 )
 
 
@@ -78,7 +92,8 @@ def prune_qt(pyside):
 
 def collect(app):
     destination = app / "usr/lib"
-    records, excluded, visited = {}, set(), set()
+    fallback_root = destination / "fallback"
+    records, excluded, fallbacks, visited = {}, set(), set(), set()
     pyside = app / "usr/lib/python3.13/site-packages/PySide6"
     prune_qt(pyside)
     qt_libraries = pyside / "Qt/lib"
@@ -89,7 +104,11 @@ def collect(app):
             with path.open("rb") as stream:
                 if stream.read(4) == b"\x7fELF":
                     pending.append(path)
-    pending += [Path("/usr/lib/x86_64-linux-gnu/libmpv.so.2")]
+    arch = os.environ.get("TARGET_ARCH") or platform.machine()
+    multiarch = MULTIARCH_BY_ARCH.get(arch)
+    if not multiarch:
+        raise ValueError("Unsupported target architecture: " + str(arch))
+    pending += [Path(f"/usr/lib/{multiarch}/libmpv.so.2")]
     while pending:
         path = pending.pop()
         if path in visited:
@@ -100,7 +119,13 @@ def collect(app):
             if HOST.match(name):
                 excluded.add(name)
                 continue
-            target = destination / name
+            if FALLBACK.match(name):
+                target_dir = fallback_root / name
+                target_dir.mkdir(parents=True, exist_ok=True)
+                target = target_dir / name
+                fallbacks.add(name)
+            else:
+                target = destination / name
             if not target.exists():
                 shutil.copy2(path.resolve(), target)
             records[name] = {"origin": str(path), "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
@@ -124,9 +149,11 @@ def collect(app):
     for library in qt_libraries.glob("*.so*"):
         if library not in visited and library.is_file():
             library.unlink()
-    max_glibc = check_glibc_ceiling(app)
+    ceiling = MAX_GLIBC_BY_ARCH.get(arch, MAX_GLIBC)
+    max_glibc = check_glibc_ceiling(app, ceiling=ceiling)
     (app / "usr/share/satip-desktop/native-inventory.json").write_text(
-        json.dumps({"max_glibc": max_glibc, "bundled": records, "host": sorted(excluded)}, indent=2) + "\n")
+        json.dumps({"max_glibc": max_glibc, "bundled": records,
+                    "fallback": sorted(fallbacks), "host": sorted(excluded)}, indent=2) + "\n")
     # python-mpv's find_library needs an unversioned development-style lookup.
     (destination / "libmpv.so").symlink_to("libmpv.so.2")
 

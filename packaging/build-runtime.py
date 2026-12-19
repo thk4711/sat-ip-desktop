@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import platform
 import runpy
 import shutil
 import subprocess
@@ -102,14 +103,17 @@ def build(source, output):
         headers.mkdir(parents=True, exist_ok=True)
         for path in squash.glob("*.h"):
             shutil.copy2(path, headers / path.name)
+        arch = os.environ.get("TARGET_ARCH") or platform.machine()
+        if arch not in ("x86_64", "aarch64"):
+            raise ValueError("Unsupported AppImage runtime architecture: " + arch)
         command("bash", "scripts/build-runtime.sh", cwd=runtime)
-        binary = runtime / "out/runtime-x86_64"
+        binary = runtime / f"out/runtime-{arch}"
         shutil.copy2(binary, output / "runtime")
         source_archive = output / "runtime-build-sources.tar.gz"
         collected = {**files, **{"distfiles/" + p.name: p for p in distfiles.iterdir() if p.is_file()}}
         manifest = dict(
             runtime_sha256=helper["digest"](binary), runtime_size=binary.stat().st_size,
-            runtime_revision=runtime_revision,
+            runtime_arch=arch, runtime_revision=runtime_revision,
             alpine_origins=origins,
             installed_packages=list(package_records.values()),
             files={name: helper["digest"](path) for name, path in collected.items()},

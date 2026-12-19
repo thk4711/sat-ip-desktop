@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.satip_desktop.SatipDesktop</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT AND LGPL-3.0-only</project_license>
+  <name>SAT-IP Desktop</name>
+  <summary>Watch and pause live free-to-air satellite TV from a SAT-IP tuner</summary>
+  <summary xml:lang="de">Frei empfangbares Live-Satellitenfernsehen über einen SAT-IP-Tuner ansehen und pausieren</summary>
+  <description>
+    <p>
+      SAT-IP Desktop is a native Linux viewer for live free-to-air DVB-S/S2 satellite
+      television streamed from a SAT-IP receiver on your local network. It bundles its own
+      private loopback Tvheadend backend so no external server setup is needed.
+    </p>
+    <p xml:lang="de">
+      SAT-IP Desktop ist eine native Linux-Anwendung für frei empfangbares Live-Satellitenfernsehen
+      (DVB-S/S2) über einen SAT-IP-Empfänger im lokalen Netzwerk. Ein eigenes, gekapseltes
+      Tvheadend-Backend ist bereits enthalten, sodass kein externer Server eingerichtet werden muss.
+    </p>
+    <ul>
+      <li>Guided SAT-IP tuner discovery, multi-satellite DiSEqC setup and favourite ordering</li>
+      <li>Local RAM-first time shifting (pause, rewind, seek and return to live)</li>
+      <li>Multi-channel TV Guide (EPG) with programme descriptions, genre filters and search</li>
+      <li>On-the-fly audio track and DVB/teletext subtitle switching</li>
+      <li>Optional hardware video decoding and English/German interface translations</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.satip_desktop.SatipDesktop.desktop</launchable>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>TV</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <recommends>
+    <display_length compare="ge">640</display_length>
+  </recommends>
+  <releases>
+    <release version="0.1.0rc1" date="2026-12-19" type="development">
+      <description>
+        <p>Initial prerelease with SAT-IP setup, local time shifting, TV Guide, English/German i18n and Flatpak/ARM64 support.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -29,6 +29,9 @@ docker run --rm --network=none --shm-size=256m \
         export PYTHONPATH=$root/usr/lib/python3.13/site-packages
         export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
         export LD_LIBRARY_PATH=$root/usr/lib:$root/usr/lib/python3.13/site-packages/PySide6/Qt/lib
+        for fallback_dir in "$root"/usr/lib/fallback/*; do
+            [ -d "$fallback_dir" ] && LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$fallback_dir"
+        done
         export QT_PLUGIN_PATH=$root/usr/lib/python3.13/site-packages/PySide6/Qt/plugins
         export QT_QPA_FONTDIR=$root/usr/share/fonts
         export FONTCONFIG_FILE=$root/usr/share/fonts/fonts.conf FONTCONFIG_PATH=$root/usr/share/fonts

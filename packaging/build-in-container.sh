@@ -2,6 +2,19 @@
 set -euo pipefail
 umask 0022
 export SOURCE_DATE_EPOCH=1795737600
+target_arch="${TARGET_ARCH:-$(uname -m)}"
+case "$target_arch" in
+    x86_64)
+        requirements_source="/source/packaging/requirements-appimage.txt"
+        ;;
+    aarch64)
+        requirements_source="/source/packaging/requirements-appimage-aarch64.txt"
+        ;;
+    *)
+        echo "Unsupported target architecture: $target_arch" >&2
+        exit 1
+        ;;
+esac
 app=$(mktemp -d /build/AppDir-XXXXXX)
 cleanup() {
     [[ -n ${app:-} ]] && rm -rf -- "$app" "$app.squashfs"
@@ -11,7 +24,7 @@ chmod 0755 "$app"
 mkdir -p "$app/usr/bin" "$app/usr/lib/python3.13/site-packages" "$app/usr/share/satip-desktop" /output
 curl -fL --retry 3 https://codeload.github.com/tvheadend/tvheadend/tar.gz/37453bc3fe5f9e10f3428ebb1abdc613f8b07186 -o tvheadend.tar.gz
 echo '0ced1ea6ce8b78ac9bfc7e6e8cdc908a57840d25276b5248039661483faad705  tvheadend.tar.gz' | sha256sum -c -
-builder_id="$(cat /etc/debian_version):${DEBIAN_SNAPSHOT:-unpinned}"
+builder_id="$(cat /etc/debian_version):${DEBIAN_SNAPSHOT:-unpinned}:$target_arch"
 tvh_dir=/build/tvheadend-37453bc3fe5f9e10f3428ebb1abdc613f8b07186
 if [[ -d "$tvh_dir/build.linux" && "$(cat "$tvh_dir/build.linux/.builder-id" 2>/dev/null || true)" != "$builder_id" ]]; then
     rm -rf "$tvh_dir/build.linux"
@@ -48,7 +61,7 @@ find "$app/usr/lib/python3.13" -type d -name __pycache__ -exec rm -rf {} +
 mkdir -p "$app/usr/lib/python3.13/site-packages"
 mkdir -p wheels
 python3 -m pip download --require-hashes --only-binary=:all: --no-deps \
-    -r /source/packaging/requirements-appimage.txt -d wheels
+    -r "$requirements_source" -d wheels
 python3 -m pip install --no-compile --no-deps --no-index \
     --target "$app/usr/lib/python3.13/site-packages" wheels/*.whl
 cp -a /source/src/satip_desktop "$app/usr/lib/python3.13/site-packages/"
@@ -73,9 +86,9 @@ for package in fonts-dejavu-core fonts-cantarell dtv-scan-tables ffmpeg; do
 done
 cp /source/doc/architecture.md "$app/usr/share/satip-desktop/"
 cp /source/source-manifest.json "$app/usr/share/satip-desktop/"
-python3 /source/packaging/collect-libraries.py "$app"
+TARGET_ARCH="$target_arch" python3 /source/packaging/collect-libraries.py "$app"
 dpkg-query -W > "$app/usr/share/satip-desktop/build-packages.txt"
-cp /source/packaging/requirements-appimage.txt "$app/usr/share/satip-desktop/"
+cp "$requirements_source" "$app/usr/share/satip-desktop/requirements-appimage.txt"
 cp /build/runtime-release/runtime /build/runtime
 cp /build/runtime-release/runtime-sources.tar.gz /build/runtime-sources.tar.gz
 python3 - <<'PY'
@@ -92,15 +105,17 @@ python3 /source/packaging/collect-sources.py "$app" /source /build/dependency-so
 find "$app" -type f -print0 | sort -z | xargs -0 touch -d "@$SOURCE_DATE_EPOCH"
 env -u SOURCE_DATE_EPOCH mksquashfs "$app" "$app.squashfs" -noappend -all-root -comp zstd \
     -processors 4 -mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH"
-name=$(python3 /source/packaging/version.py --appimage)
+name=$(python3 /source/packaging/version.py --appimage --arch "$target_arch")
 cat runtime "$app.squashfs" > "/output/$name"
 chmod 0755 "/output/$name"
+zsync_name="${name}.zsync"
+zsyncmake -u "$name" -o "/output/$zsync_name" "/output/$name"
 cp "$app/usr/share/satip-desktop/build-packages.txt" /output/BUILD-PACKAGES.txt
 cp "$app/usr/share/satip-desktop/source-manifest.json" /output/
-cp /source/packaging/requirements-appimage.txt /output/
+cp "$requirements_source" /output/requirements-appimage.txt
 cp /source/THIRD_PARTY.md /output/
 tar -czf /output/desktop-build-sources.tar.gz -C /source . -C /build tvheadend.tar.gz runtime-sources.tar.gz
 cd /output
-sha256sum "$name" desktop-build-sources.tar.gz third-party-sources.tar.gz LICENSES.tar.gz dependency-sources.json THIRD_PARTY.md BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json > SHA256SUMS
+sha256sum "$name" "$zsync_name" desktop-build-sources.tar.gz third-party-sources.tar.gz LICENSES.tar.gz dependency-sources.json THIRD_PARTY.md BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json > SHA256SUMS
 python3 /source/packaging/verify-release.py /output
-chown "${OUTPUT_UID:-0}:${OUTPUT_GID:-0}" "$name" desktop-build-sources.tar.gz third-party-sources.tar.gz LICENSES.tar.gz dependency-sources.json THIRD_PARTY.md BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json SHA256SUMS
+chown "${OUTPUT_UID:-0}:${OUTPUT_GID:-0}" "$name" "$zsync_name" desktop-build-sources.tar.gz third-party-sources.tar.gz LICENSES.tar.gz dependency-sources.json THIRD_PARTY.md BUILD-PACKAGES.txt requirements-appimage.txt source-manifest.json SHA256SUMS

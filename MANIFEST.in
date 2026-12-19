@@ -2,13 +2,15 @@ include LICENSE README.md pyproject.toml
 include THIRD_PARTY.md
 recursive-include licenses *.txt *.md
 recursive-include src/satip_desktop/assets/icons/LICENSES *.txt
+recursive-include src/satip_desktop/translations *.ts *.qm
 recursive-include doc *.md
 recursive-include packaging *.md
+recursive-include packaging/flatpak *.yml *.xml *.desktop
 recursive-include validation *.md
 recursive-include validation *.py
 recursive-include tests *.py
-recursive-include scripts *.sh
+recursive-include scripts *.sh *.py
 recursive-include packaging *.py *.sh *.txt *.svg *.desktop *.conf Dockerfile AppRun
-include packaging/source-pins.json packaging/Dockerfile.runtime
+include packaging/source-pins.json packaging/Dockerfile.runtime packaging/Dockerfile.aarch64
 include .github/workflows/checks.yml .github/workflows/release.yml
 recursive-include validation *.sh Dockerfile.clean-runtime

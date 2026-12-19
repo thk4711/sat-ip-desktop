@@ -6,7 +6,50 @@ export PYTHONHOME="$APPDIR/usr"
 export PYTHONPATH="$APPDIR/usr/lib/python3.13/site-packages"
 export PYTHONNOUSERSITE=1
 export PYTHONDONTWRITEBYTECODE=1
-export LD_LIBRARY_PATH="$APPDIR/usr/lib:$APPDIR/usr/lib/python3.13/site-packages/PySide6/Qt/lib"
+LD_PATH="$APPDIR/usr/lib:$APPDIR/usr/lib/python3.13/site-packages/PySide6/Qt/lib"
+if [ -d "$APPDIR/usr/lib/fallback" ]; then
+    ARCH=$(uname -m)
+    case "$ARCH" in
+        aarch64|arm64)
+            LDCONFIG_ARCH="AArch64"
+            HOST_DIRS="/usr/lib/aarch64-linux-gnu /lib/aarch64-linux-gnu /usr/lib64 /lib64"
+            ;;
+        *)
+            LDCONFIG_ARCH="x86-64"
+            HOST_DIRS="/usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib64 /lib64"
+            ;;
+    esac
+    LDCONFIG_CACHE=""
+    for ldcfg in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+        if command -v "$ldcfg" >/dev/null 2>&1; then
+            LDCONFIG_CACHE=$("$ldcfg" -p 2>/dev/null || true)
+            break
+        fi
+    done
+    for fallback_dir in "$APPDIR/usr/lib/fallback"/*; do
+        [ -d "$fallback_dir" ] || continue
+        lib_name=$(basename -- "$fallback_dir")
+        host_found=0
+        if [ -n "$LDCONFIG_CACHE" ]; then
+            lib_re=$(printf '%s' "$lib_name" | sed 's/[.[\*^$+?(){}|]/\\&/g')
+            if printf '%s\n' "$LDCONFIG_CACHE" | grep -E "^[[:space:]]+${lib_re}[[:space:]]+\([^)]*${LDCONFIG_ARCH}[^)]*\)[[:space:]]+=>" >/dev/null 2>&1; then
+                host_found=1
+            fi
+        fi
+        if [ "$host_found" -eq 0 ]; then
+            for host_dir in $HOST_DIRS; do
+                if [ -r "$host_dir/$lib_name" ]; then
+                    host_found=1
+                    break
+                fi
+            done
+        fi
+        if [ "$host_found" -eq 0 ]; then
+            LD_PATH="$LD_PATH:$fallback_dir"
+        fi
+    done
+fi
+export LD_LIBRARY_PATH="$LD_PATH"
 export QT_PLUGIN_PATH="$APPDIR/usr/lib/python3.13/site-packages/PySide6/Qt/plugins"
 export QT_QPA_PLATFORM_PLUGIN_PATH="$QT_PLUGIN_PATH/platforms"
 export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-xdgdesktopportal}"

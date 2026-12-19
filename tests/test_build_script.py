@@ -79,7 +79,8 @@ class BuildScriptTests(unittest.TestCase):
     def test_unsupported_hosts_and_daemons_fail_early(self):
         for environment, message in (
                 ({"TEST_OS": "Darwin"}, "Linux x86-64"),
-                ({"TEST_ARCH": "aarch64"}, "Linux x86-64"),
+                ({"TEST_ARCH": "riscv64"}, "Unsupported target architecture"),
+                ({"TEST_ARCH": "aarch64", "TEST_DAEMON": "linux/x86_64"}, "Linux/arm64 daemon"),
                 ({"TEST_DAEMON": "linux/aarch64"}, "Linux/amd64 daemon"),
                 ({"TEST_DOCKER_EXIT": "1"}, "Cannot access Docker")):
             with self.subTest(environment=environment):
@@ -87,6 +88,28 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertFalse((self.checkout / "dist").exists())
+
+    def test_arm64_native_and_cross_build_modes(self):
+        # Native ARM64 host + arm64 Docker daemon uses Dockerfile.aarch64 without --platform.
+        result = self.run_script(TEST_ARCH="aarch64", TEST_DAEMON="linux/arm64")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.checkout / "dist/appimage-aarch64").is_dir())
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual([call[0] for call in calls], ["info", "build", "run", "build", "run"])
+        self.assertIn("satip-desktop-builder:debian13-aarch64", calls[-2])
+        self.assertTrue(any(arg.endswith("Dockerfile.aarch64") for arg in calls[-2]))
+        self.assertIn("TARGET_ARCH=aarch64", calls[-1])
+        self.assertNotIn("--platform", calls[-2])
+
+        # Explicit cross-build from x86_64 host with ALLOW_CROSS_BUILD=1 passes --platform linux/arm64.
+        self.log.unlink()
+        cross = self.run_script("--arch", "aarch64", "arm-out", ALLOW_CROSS_BUILD="1")
+        self.assertEqual(cross.returncode, 0, cross.stderr)
+        cross_calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn("--platform", cross_calls[-2])
+        self.assertIn("linux/arm64", cross_calls[-2])
+        self.assertIn("--platform", cross_calls[-1])
+        self.assertIn("linux/arm64", cross_calls[-1])
 
     def test_invalid_jobs_and_extra_arguments_are_rejected(self):
         for jobs in ("0", "-1", "abc", "1.5"):

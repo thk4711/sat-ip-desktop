@@ -1,0 +1,4 @@
+# Linux aarch64 wheels only (manylinux_2_39_aarch64). No WebEngine or appliance dependencies.
+PySide6-Essentials==6.12.0 --hash=sha256:08c5841063fc1df69b7fa1ee405f539e66576a83fc48004be3e2c5e35ccbfa69
+shiboken6==6.12.0 --hash=sha256:ff72a72b3277b418902d562b987b33a6f6818bed9fe40a49d634d09bc67f620e
+python-mpv==1.0.8 --hash=sha256:b5296403e990fb7348df4ca2211937a030f524bf638657bda7e45a00bc2df0cd

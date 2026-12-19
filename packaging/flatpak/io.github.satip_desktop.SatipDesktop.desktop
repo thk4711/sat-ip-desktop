@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SAT-IP Desktop
+Comment=Watch free-to-air satellite television through a SAT-IP tuner
+Comment[de]=Frei empfangbares Satellitenfernsehen über einen SAT-IP-Tuner ansehen
+Exec=satip-desktop
+Icon=io.github.satip_desktop.SatipDesktop
+Terminal=false
+Categories=AudioVideo;Video;TV;
+StartupWMClass=io.github.satip_desktop.SatipDesktop

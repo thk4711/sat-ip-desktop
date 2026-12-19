@@ -74,6 +74,13 @@ def verify(output, checkout=None, release=False):
             raise ValueError("Dependency source archive mismatch: " + record["path"])
     runtime = dependencies["runtime_build"]
     image = next(output / n for n in checksums if n.endswith(".AppImage"))
+    zsync_files = [n for n in checksums if n.endswith(".AppImage.zsync")]
+    if zsync_files:
+        if zsync_files != [image.name + ".zsync"]:
+            raise ValueError("Mismatched .zsync delta metadata filename")
+        header = (output / zsync_files[0]).read_bytes()[:4096]
+        if not header.startswith(b"zsync:") or f"Filename: {image.name}".encode() not in header:
+            raise ValueError("Invalid .zsync delta metadata header")
     with image.open("rb") as stream:
         if hashlib.sha256(stream.read(runtime["runtime_size"])).hexdigest() != runtime["runtime_sha256"]:
             raise ValueError("AppImage runtime/source identity mismatch")

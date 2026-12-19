@@ -9,7 +9,7 @@ def icon_path():
 
 def configure_application(app):
     from PySide6.QtGui import QIcon
-    app.setDesktopFileName("satip-desktop")
+    app.setDesktopFileName(os.environ.get("FLATPAK_ID") or "satip-desktop")
     app.setApplicationDisplayName("SAT-IP Desktop")
     app.setWindowIcon(QIcon(str(icon_path())))
 
@@ -35,6 +35,7 @@ def install_desktop_entry(image):
     icon = data / "icons/hicolor/scalable/apps/satip-desktop.svg"
     entry = ("[Desktop Entry]\nType=Application\nName=SAT-IP Desktop\n"
              "Comment=Watch free-to-air satellite television through a SAT-IP tuner\n"
+             "Comment[de]=Frei empfangbares Satellitenfernsehen über einen SAT-IP-Tuner ansehen\n"
              f"Exec={quote_exec(image)}\nIcon=satip-desktop\nTerminal=false\n"
              "Categories=AudioVideo;Video;TV;\nStartupWMClass=satip-desktop\n")
     payloads = ((icon, icon_path().read_bytes()), (launcher, entry.encode("utf-8")))

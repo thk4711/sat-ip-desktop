@@ -144,6 +144,46 @@ class PackagingTests(unittest.TestCase):
                      "libwayland-egl.so.1", "libwayland-cursor.so.0", "libxcb-cursor.so.0"):
             self.assertIsNone(host.match(name), name)
 
+    def test_fallback_pattern_matches_hwdec_loaders_only(self):
+        fallback = LIBRARIES["FALLBACK"]
+        for name in ("libva.so.2", "libva-drm.so.2", "libva-wayland.so.2",
+                     "libva-x11.so.2", "libvdpau.so.1", "libvulkan.so.1"):
+            self.assertTrue(fallback.match(name), name)
+        for name in ("libmpv.so.2", "libavcodec.so.59", "libGL.so.1", "libdrm.so.2"):
+            self.assertIsNone(fallback.match(name), name)
+
+    def test_apprun_prefers_host_64bit_fallback_libs_and_falls_back_when_absent(self):
+        import os
+        import shutil
+        import stat
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            appdir = Path(directory) / "AppDir"
+            (appdir / "usr/bin").mkdir(parents=True)
+            (appdir / "usr/lib/fallback/libpresent.so.1").mkdir(parents=True)
+            (appdir / "usr/lib/fallback/libi386only.so.1").mkdir(parents=True)
+            (appdir / "usr/lib/fallback/libmissing.so.1").mkdir(parents=True)
+            shutil.copy2(PACKAGING / "AppRun", appdir / "AppRun")
+            (appdir / "AppRun").chmod(0o755)
+            fake_python = appdir / "usr/bin/python3.13"
+            fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$LD_LIBRARY_PATH"\n')
+            fake_python.chmod(stat.S_IRWXU)
+            fake_bin = Path(directory) / "bin"
+            fake_bin.mkdir()
+            fake_ldconfig = fake_bin / "ldconfig"
+            fake_ldconfig.write_text(
+                "#!/bin/sh\n"
+                "printf '\tlibpresent.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libpresent.so.1\n'\n"
+                "printf '\tlibi386only.so.1 (libc6) => /usr/lib/i386-linux-gnu/libi386only.so.1\n'\n"
+            )
+            fake_ldconfig.chmod(stat.S_IRWXU)
+            env = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+            result = subprocess.run([str(appdir / "AppRun")], capture_output=True, text=True, env=env, check=True)
+            entries = result.stdout.strip().split(":")
+            self.assertNotIn(str(appdir / "usr/lib/fallback/libpresent.so.1"), entries)
+            self.assertIn(str(appdir / "usr/lib/fallback/libi386only.so.1"), entries)
+            self.assertIn(str(appdir / "usr/lib/fallback/libmissing.so.1"), entries)
+
     def test_glibc_ceiling_accepts_baseline_and_rejects_newer_symbols(self):
         import subprocess
         with tempfile.TemporaryDirectory() as directory:

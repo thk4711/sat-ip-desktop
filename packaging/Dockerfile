@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev zlib1g-dev libpcre2-dev liburiparser-dev gettext curl ca-certificates xz-utils \
     libffi-dev libsqlite3-dev liblzma-dev libbz2-dev libexpat1-dev uuid-dev libncursesw5-dev libreadline-dev \
     libmpv2 ffmpeg libxcb-cursor0 libegl1 libgl1 libglib2.0-0 \
-    fonts-dejavu-core fonts-cantarell dtv-scan-tables squashfs-tools patchelf libxkbcommon-x11-0 \
+    fonts-dejavu-core fonts-cantarell dtv-scan-tables squashfs-tools patchelf zsync libxkbcommon-x11-0 \
     libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-xinerama0 \
     && rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
