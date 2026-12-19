@@ -159,7 +159,7 @@ class ReceiverTests(unittest.TestCase):
                   "enabled": 0, "epg": 0, "scan_state": 0, "scan_last": 9999999999,
                   "scan_result": result} for i in (1, 2)]
         services = [{"uuid": name * 32, "multiplex_uuid": mux["uuid"], "svcname": name,
-                     "encrypted": False, "enabled": True} for name, mux in zip(("a", "b"), muxes)]
+                     "encrypted": False, "enabled": True} for name, mux in zip(("a", "b"), muxes, strict=True)]
         self.api.grid.side_effect = lambda endpoint: muxes if endpoint == "mpegts/mux/grid" else services
         self.api.request.return_value = {"streams": [{"type": "H264"},
                                                      {"type": "AC3", "language": "ger", "audio_type": 0, "pid": 42}]}
@@ -223,3 +223,202 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(events[-1]["completed"], 1)
         self.assertFalse(self.receiver.journal.exists())
         self.assertFalse((self.backend.directory / "channels.json").exists())
+
+    def _write_table(self, name, records):
+        self.receiver.tables.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for idx, rec in enumerate(records):
+            lines.append(f"[S{idx}]")
+            for k, v in rec.items():
+                lines.append(f"\t{k} = {v}")
+        (self.receiver.tables / name).write_text("\n".join(lines) + "\n")
+
+    def test_satellite_indexing_and_transponder_loading_for_multiple_positions(self):
+        from satip_desktop.core.satellites import available_satellites, transponders
+        self._write_table("Astra-1KR-19.2E", [
+            {"DELIVERY_SYSTEM": "DVBS2", "FREQUENCY": "11494000", "POLARIZATION": "HORIZONTAL", "SYMBOL_RATE": "22000000"},
+            {"DELIVERY_SYSTEM": "DVBS2", "FREQUENCY": "20100000", "POLARIZATION": "HORIZONTAL", "SYMBOL_RATE": "22000000"},
+        ])
+        self._write_table("Hotbird-13B-13.0E", [
+            {"DELIVERY_SYSTEM": "DVBS", "FREQUENCY": "10992000", "POLARIZATION": "VERTICAL", "SYMBOL_RATE": "27500000"},
+        ])
+        self._write_table("Hotbird-13C-13.0E", [
+            {"DELIVERY_SYSTEM": "DVBS", "FREQUENCY": "10992000", "POLARIZATION": "VERTICAL", "SYMBOL_RATE": "27500000"},
+            {"DELIVERY_SYSTEM": "DVBS2", "FREQUENCY": "11766000", "POLARIZATION": "VERTICAL", "SYMBOL_RATE": "29900000"},
+        ])
+        self._write_table("CustomSat-45.0E", [
+            {"DELIVERY_SYSTEM": "DVBS", "FREQUENCY": "11555000", "POLARIZATION": "VERTICAL", "SYMBOL_RATE": "30000000"},
+        ])
+        sats = available_satellites(self.receiver.tables)
+        self.assertEqual([s["id"] for s in sats], ["19.2E", "13.0E", "45.0E"])
+        self.assertEqual(sats[0]["label"], "Astra 19.2°E")
+        self.assertEqual(sats[1]["label"], "Hotbird 13.0°E")
+        self.assertEqual(sats[2]["label"], "CustomSat 45.0°E")
+        astra_muxes = transponders(self.receiver.tables, "19.2E")
+        self.assertEqual(len(astra_muxes), 1)
+        self.assertEqual(astra_muxes[0]["frequency"], 11494000)
+        hotbird_muxes = transponders(self.receiver.tables, "13.0E")
+        self.assertEqual({m["frequency"] for m in hotbird_muxes}, {10992000, 11766000})
+
+    def test_per_input_satellite_persistence_and_multi_diseqc_prepare(self):
+        self._write_table("Hotbird-13.0E", [
+            {"DELIVERY_SYSTEM": "DVBS", "FREQUENCY": "10992000", "POLARIZATION": "VERTICAL", "SYMBOL_RATE": "27500000"},
+        ])
+        self.backend.source = "http://192.168.1.20:38400/desc.xml"
+        self.receiver.remember("fe1", "Tuner 1", 1, satellite="19.2E")
+        self.receiver.remember("fe1", "Tuner 1", 2, satellite="13.0E")
+        saved = self.receiver.selection()
+        self.assertEqual(saved["satellites"], {"1": "19.2E", "2": "13.0E"})
+        self.assertEqual(self.receiver.satellite_for(1), "19.2E")
+        self.assertEqual(self.receiver.satellite_for(2), "13.0E")
+        self.assertEqual(self.receiver.satellite_for(3), "19.2E")
+
+        existing_networks = [{"uuid": "net-192", "networkname": "SAT-IP Desktop Astra 19.2E"}]
+        self.api.grid.side_effect = lambda endpoint: {
+            "status/subscriptions": [],
+            "mpegts/network/grid": existing_networks,
+            "mpegts/mux/grid": [],
+        }[endpoint]
+
+        def request(endpoint, **kwargs):
+            if endpoint == "hardware/tree" and kwargs["uuid"] == "root":
+                return [{"uuid": "srv", "class": "satip_client", "text": "Tuner"}]
+            if endpoint == "hardware/tree" and kwargs["uuid"] == "srv":
+                return [{"uuid": "fe1", "class": "satip_frontend_dvbs", "text": "DVB-S"}]
+            if endpoint == "hardware/tree" and kwargs["uuid"] == "fe1":
+                return [
+                    {"uuid": "sat1", "params": [{"id": "position", "value": 1}]},
+                    {"uuid": "sat2", "params": [{"id": "position", "value": 2}]},
+                ]
+            if endpoint == "mpegts/network/create":
+                self.assertEqual(kwargs["conf"]["networkname"], "SAT-IP Desktop 13.0E")
+                self.assertEqual(kwargs["conf"]["orbital_pos"], "13.0E")
+                return {"uuid": "net-130"}
+            return {}
+
+        self.api.request.side_effect = request
+        network = self.receiver.prepare("fe1", 2, satellite="13.0E")
+        self.assertEqual(network, "net-130")
+        self.api.save.assert_any_call(uuid="fe1", positions=2)
+        self.api.save.assert_any_call(uuid="sat1", enabled=True, networks=["net-192"])
+        self.api.save.assert_any_call(uuid="sat2", enabled=True, networks=["net-130"])
+
+    def test_scanning_second_satellite_preserves_first_satellite_catalogue(self):
+        astra_ch = {"service_uuid": "astra-1", "name": "ARD", "satellite": "19.2E"}
+        private_json(self.backend.directory / "scan-results.json", {"channels": [astra_ch]})
+        _, cancelled = self.scan_fixture()
+        result = self.receiver.scan("frontend", 2, cancelled, Mock(), satellite="13.0E")
+        self.assertTrue(all(item["satellite"] == "13.0E" and item["position"] == 2 for item in result))
+        cache = json.loads((self.backend.directory / "scan-results.json").read_text())
+        ids = {entry["service_uuid"] for entry in cache["channels"]}
+        self.assertIn("astra-1", ids)
+        self.assertEqual(len(ids), 3)
+
+    def test_scan_polls_single_mux_via_idnode_load_without_grid_polling(self):
+        self.receiver.prepare = Mock(return_value="network")
+        mux = {"uuid": "1" * 32, "network_uuid": "network", "frequency": 11494000,
+               "enabled": 0, "epg": 0, "scan_state": 0}
+        services = [{"uuid": "a" * 32, "multiplex_uuid": mux["uuid"], "svcname": "ARD",
+                     "encrypted": False, "enabled": True}]
+        mux_grid_calls = []
+
+        def grid(endpoint):
+            if endpoint == "mpegts/mux/grid":
+                mux_grid_calls.append(endpoint)
+                return [mux]
+            return services
+
+        def request(endpoint, **kwargs):
+            if endpoint == "idnode/load":
+                self.assertEqual(kwargs["uuid"], mux["uuid"])
+                return {"entries": [{"uuid": mux["uuid"], "params": [
+                    {"id": "scan_state", "value": 0},
+                    {"id": "scan_last", "value": 9999999999},
+                    {"id": "scan_result", "value": 1},
+                ]}]}
+            return {"streams": [{"type": "H264"},
+                                {"type": "AC3", "language": "deu", "audio_type": 0, "pid": 42}]}
+
+        self.api.grid.side_effect = grid
+        self.api.request.side_effect = request
+        cancelled = Mock(is_set=Mock(return_value=False), wait=Mock(return_value=False))
+        found = self.receiver.scan("frontend", 1, cancelled, Mock())
+        self.assertEqual([c["name"] for c in found], ["ARD"])
+        # mpegts/mux/grid is queried only once upfront, never inside the polling loop.
+        self.assertEqual(len(mux_grid_calls), 1)
+        self.assertTrue(any(call.args[0] == "idnode/load" for call in self.api.request.call_args_list))
+
+    def test_quick_scan_restricts_to_priority_frequencies(self):
+        self.receiver.prepare = Mock(return_value="network")
+        muxes = [
+            {"uuid": "1" * 32, "network_uuid": "network", "frequency": 11494000, "enabled": 0, "epg": 0},
+            {"uuid": "2" * 32, "network_uuid": "network", "frequency": 11999000, "enabled": 0, "epg": 0},
+        ]
+        self.api.grid.side_effect = lambda endpoint: muxes if endpoint == "mpegts/mux/grid" else []
+        self.api.request.return_value = {"entries": [{"uuid": "1" * 32, "params": [
+            {"id": "scan_state", "value": 0}, {"id": "scan_last", "value": 9999999999},
+            {"id": "scan_result", "value": 1},
+        ]}]}
+        cancelled = Mock(is_set=Mock(return_value=False), wait=Mock(return_value=False))
+        events = []
+        self.receiver.scan("frontend", 1, cancelled, events.append, satellite="19.2E", mode="quick")
+        self.assertEqual(events[-1]["total"], 1)
+        self.assertEqual(events[-1]["completed"], 1)
+        saved_uuids = {call.kwargs["uuid"] for call in self.api.save.call_args_list}
+        self.assertEqual(saved_uuids, {"1" * 32})
+
+    def test_parallel_scan_uses_same_device_siblings_and_restores_all_frontends(self):
+        fe1, fe2, other = "a" * 32, "b" * 32, "c" * 32
+        self.receiver.devices = {
+            fe1: {"url": "http://192.168.1.20/desc.xml", "device_uuid": "dev-1"},
+            fe2: {"url": "http://192.168.1.20/desc.xml", "device_uuid": "dev-1"},
+            other: {"url": "http://192.168.1.21/desc.xml", "device_uuid": "dev-2"},
+        }
+        self.assertEqual(self.receiver.sibling_frontends(fe1), [fe2])
+        self.receiver.prepare = Mock(return_value="network")
+        muxes = [
+            {"uuid": "1" * 32, "network_uuid": "network", "frequency": 11494000, "enabled": 0, "epg": 0},
+            {"uuid": "2" * 32, "network_uuid": "network", "frequency": 11362000, "enabled": 0, "epg": 0},
+        ]
+        services = [
+            {"uuid": "d" * 32, "multiplex_uuid": "1" * 32, "svcname": "ARD", "encrypted": False, "enabled": True},
+            {"uuid": "e" * 32, "multiplex_uuid": "2" * 32, "svcname": "ZDF", "encrypted": False, "enabled": True},
+        ]
+        self.api.grid.side_effect = lambda endpoint: muxes if endpoint == "mpegts/mux/grid" else services
+
+        def request(endpoint, **kwargs):
+            if endpoint == "hardware/tree":
+                return [{"uuid": "sat-fe2", "params": [{"id": "position", "value": 1}]}]
+            if endpoint == "idnode/load":
+                return {"entries": [{"uuid": kwargs["uuid"], "params": [
+                    {"id": "scan_state", "value": 0}, {"id": "scan_last", "value": 9999999999},
+                    {"id": "scan_result", "value": 1},
+                ]}]}
+            return {"streams": [{"type": "H264"},
+                                {"type": "AC3", "language": "deu", "audio_type": 0, "pid": 42}]}
+
+        self.api.request.side_effect = request
+        cancelled = threading.Event()
+        with patch.object(cancelled, "wait", return_value=False):
+            found = self.receiver.scan(fe1, 1, cancelled, Mock(), parallel=True)
+        self.assertEqual([c["name"] for c in found], ["ARD", "ZDF"])
+        # Sibling fe2 was enabled for scan and disabled afterward; unrelated 'other' was never touched.
+        self.api.save.assert_any_call(uuid=fe2, enabled=True, ota_epg=False, initscan=True, idlescan=False)
+        self.api.save.assert_any_call(uuid=fe2, enabled=False, ota_epg=False, initscan=False, idlescan=False)
+        self.assertFalse(any(call.kwargs.get("uuid") == other for call in self.api.save.call_args_list))
+        self.assertFalse(self.receiver.journal.exists())
+
+    def test_recover_restores_multi_mux_and_extra_frontend_journal(self):
+        journal = {
+            "muxes": [
+                {"uuid": "1" * 32, "enabled": 0, "epg": 0, "scan_state": 0},
+                {"uuid": "2" * 32, "enabled": 1, "epg": 1, "scan_state": 0},
+            ],
+            "frontends": ["b" * 32],
+        }
+        private_json(self.receiver.journal, journal)
+        self.receiver.recover()
+        self.api.save.assert_any_call(uuid="1" * 32, enabled=0, epg=0, scan_state=0)
+        self.api.save.assert_any_call(uuid="2" * 32, enabled=1, epg=1, scan_state=0)
+        self.api.save.assert_any_call(uuid="b" * 32, enabled=False, ota_epg=False, initscan=False, idlescan=False)
+        self.assertFalse(self.receiver.journal.exists())
