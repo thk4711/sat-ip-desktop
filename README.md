@@ -3,13 +3,12 @@
 Watch live satellite TV on your Linux computer using a SAT-IP tuner on your
 network. The AppImage includes everything needed for TV setup and playback.
 
-**Status: initial prerelease preparation.** The AppImage has passed the
-maintainer’s tests on **Debian 14, native Wayland, with a Digibit Twin SAT-IP
-receiver**. Other configurations are not yet qualified. See
-[validation](validation/README.md) for the scope of that user-reported test.
-Linux x86-64 with glibc 2.41 or newer (Debian 13 baseline) is required, together
-with a working desktop graphics/audio stack. Reception currently supports
-Astra 19.2°E supported free-to-air HD/SD channels in any audio language.
+**Status: initial prerelease.** Tested by the maintainer on **Debian 14, native
+Wayland, with a Digibit Twin SAT-IP receiver**; other configurations are not yet
+qualified (see [validation](validation/README.md)). Requires **Linux x86-64**
+with **glibc 2.41 or newer** (Debian 13 baseline) and a working desktop
+graphics/audio stack. Reception currently supports Astra 19.2°E free-to-air
+HD/SD channels in any audio language.
 Scan first, choose one or more discovered audio languages (or all languages),
 then arrange your favourites.
 
@@ -25,8 +24,7 @@ chmod +x SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
 ```
 
 The other assets contain dependency licences and corresponding sources; keep
-them available alongside the binary when redistributing it. No release has
-been published merely by adding these instructions.
+them available alongside the binary when redistributing it.
 
 The build command produces this artifact:
 

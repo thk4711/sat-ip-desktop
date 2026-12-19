@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "satip-desktop"
 dynamic = ["version"]
-description = "Qt desktop SAT-IP viewing prototype"
+description = "Linux desktop viewer for live SAT-IP satellite TV"
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT AND LGPL-3.0-only"
