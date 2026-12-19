@@ -2,6 +2,7 @@
 Type=Application
 Name=SAT-IP Desktop
 Comment=Watch free-to-air satellite television through a SAT-IP tuner
+Comment[de]=Frei empfangbares Satellitenfernsehen über einen SAT-IP-Tuner ansehen
 Exec=AppRun
 Icon=satip-desktop
 Terminal=false
