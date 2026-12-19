@@ -99,7 +99,7 @@ class QtTests(unittest.TestCase):
         self.player.timeshift_status = {"enabled": True, "available": True, "paused": True}
         before = len(self.core.commands)
         def edit(dialog):
-            self.assertEqual(list(dialog.page_info), ["tuner", "channels", "languages", "timeshift"])
+            self.assertEqual(list(dialog.page_info), ["tuner", "channels", "languages", "playback", "timeshift", "logos"])
             self.assertEqual(dialog.current_page(), "timeshift")
             page = dialog.timeshift_page
             page.budget.setValue(12)
@@ -154,7 +154,7 @@ class QtTests(unittest.TestCase):
         self.window.demo_mode = True
         self.window.local_backend = None
         def edit(dialog):
-            self.assertEqual(list(dialog.page_info), ["timeshift"])
+            self.assertEqual(list(dialog.page_info), ["playback", "timeshift", "logos"])
             self.assertEqual(dialog.current_page(), "timeshift")
             dialog.timeshift_page.budget.setValue(8)
             dialog.primary_button.click()
@@ -542,7 +542,7 @@ class QtTests(unittest.TestCase):
         self.assertIn("clear buffered history", self.window.live_button.toolTip())
         for button in (self.window.pause_button, self.window.back_button, self.window.forward_button,
                        self.window.mute, self.window.fullscreen_button, self.window.menu_button,
-                       self.window.sidebar_button):
+                       self.window.sidebar_button, self.window.guide_button):
             self.assertEqual(button.text(), "")
             self.assertTrue(button.accessibleName())
             self.assertTrue(button.toolTip())
@@ -673,6 +673,147 @@ class QtTests(unittest.TestCase):
         self.assertTrue(self.window.live_button.property("live"))
         self.assertEqual(self.window.timeshift_label.text(), "Live")
         self.player.timeshift_engine = None
+
+    def test_runtime_audio_and_subtitle_switching_from_control_bar(self):
+        items = [
+            {"type": "video", "id": 1, "codec": "h264", "demux-w": 1920, "demux-h": 1080},
+            {"type": "audio", "id": 2, "codec": "mp2", "lang": "deu", "visual-impaired": False,
+             "hearing-impaired": False, "external": False, "src-id": 301, "demux-channel-count": 2},
+            {"type": "audio", "id": 3, "codec": "ac3", "lang": "eng", "visual-impaired": False,
+             "hearing-impaired": False, "external": False, "src-id": 302, "demux-channel-count": 6},
+            {"type": "sub", "id": 5, "codec": "dvb_subtitle", "lang": "deu", "hearing-impaired": False,
+             "external": False, "src-id": 401},
+        ]
+        self.player.play(self.preferences.connection, "")
+        self.player._handle_tracks(self.player.generation, items)
+        self.player.set_state("playing")
+        APP.processEvents()
+        self.assertTrue(self.window.tracks_button.isEnabled())
+        self.assertEqual(self.window.tracks_button.text(), "Tracks")
+        actions = [a for a in self.window.tracks_menu.actions() if a.isCheckable()]
+        # 2 audio tracks + Off + 1 subtitle track
+        self.assertEqual(len(actions), 4)
+        self.assertTrue(actions[0].isChecked())
+        self.assertTrue(actions[2].isChecked())
+        # Switch to English Dolby 5.1 without reloading stream
+        before = len(self.core.commands)
+        actions[1].trigger()
+        self.assertIn(("set", "aid", 3), self.core.commands[before:])
+        self.assertFalse(any(cmd[0] in ("loadfile", "stop") for cmd in self.core.commands[before:]))
+        self.assertEqual(self.player.selected_audio_pid, 302)
+        # Enable German DVB subtitles
+        actions = [a for a in self.window.tracks_menu.actions() if a.isCheckable()]
+        actions[3].trigger()
+        self.assertIn(("set", "sid", 5), self.core.commands[before:])
+        self.assertEqual(self.window.tracks_button.text(), "Tracks · CC")
+        # Turn subtitles back off
+        actions = [a for a in self.window.tracks_menu.actions() if a.isCheckable()]
+        actions[2].trigger()
+        self.assertIn(("set", "sid", "no"), self.core.commands[before:])
+        self.assertEqual(self.window.tracks_button.text(), "Tracks")
+
+    def test_playback_preferences_save_persists_and_updates_player(self):
+        self.assertTrue(self.window.save_playback(True, True, True))
+        saved = load_preferences(self.path)
+        self.assertTrue(saved.hardware_decoding)
+        self.assertTrue(saved.prefer_surround)
+        self.assertTrue(saved.include_accessibility_audio)
+        self.assertTrue(self.player.hardware_decoding)
+        self.assertTrue(self.player.prefer_surround)
+        self.assertTrue(self.player.include_accessibility_audio)
+        self.assertIn(("set", "audio-channels", "auto-safe"), self.core.commands)
+
+    def test_numeric_zapping_and_last_channel_toggle(self):
+        self.window.local_backend.playback.side_effect = lambda uuid, name: (
+            Connection(channel_uuid=uuid, channel_name=name), ""
+        )
+        entries = [("a" * 32, "ARD HD"), ("b" * 32, "ZDF HD"), ("c" * 32, "Arte HD")]
+        self.window.set_catalogue(entries)
+        self.window.select_favourite(0)
+        self.window.show()
+        self.window.activateWindow()
+        self.window.video.setFocus()
+        APP.processEvents()
+
+        # Typing '3' shows zap OSD and Enter commits immediately to Arte HD.
+        QTest.keyClick(self.window.video, Qt.Key.Key_3)
+        self.assertFalse(self.window.zap_osd.isHidden())
+        self.assertEqual(self.window.zap_osd.text(), "3 · Arte HD")
+        self.assertTrue(self.window.zap_timer.isActive())
+        QTest.keyClick(self.window.video, Qt.Key.Key_Return)
+        self.assertTrue(self.window.zap_osd.isHidden())
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+        self.assertEqual(self.window.previous_channel_uuid, "a" * 32)
+
+        # Backspace returns to previous channel (ARD HD), and L toggles back to Arte HD.
+        QTest.keyClick(self.window.video, Qt.Key.Key_Backspace)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 0)
+        QTest.keyClick(self.window.video, Qt.Key.Key_L)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+
+        # Escape cancels numeric entry without tuning.
+        QTest.keyClick(self.window.video, Qt.Key.Key_9)
+        self.assertEqual(self.window.zap_osd.text(), "9 · No channel")
+        QTest.keyClick(self.window.video, Qt.Key.Key_Escape)
+        self.assertTrue(self.window.zap_osd.isHidden())
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+
+        # Out-of-range commit shows a toast and preserves current channel.
+        QTest.keyClick(self.window.video, Qt.Key.Key_9)
+        self.window.commit_zap()
+        self.assertIn("not in your favourites", self.window.toast.text())
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+
+    def test_stream_and_signal_info_overlay_toggle_and_formatting(self):
+        from satip_desktop.receiver import format_input_status
+        rel = format_input_status([{"input": "SAT>IP #1", "subs": 1, "signal": 52428, "signal_scale": 1,
+                                    "snr": 49151, "snr_scale": 1, "bps": 8_500_000, "ber": 0, "unc": 0}])
+        self.assertEqual(rel["signal"], "80%")
+        self.assertEqual(rel["snr"], "75%")
+        self.assertEqual(rel["input_bitrate"], "8.50 Mbps")
+        db = format_input_status([{"subs": 1, "signal": -45200, "signal_scale": 2,
+                                   "snr": 14300, "snr_scale": 2}])
+        self.assertEqual(db["signal"], "-45.2 dBm")
+        self.assertEqual(db["snr"], "14.3 dB")
+
+        self.core.video_codec_name = "h264"
+        self.core.video_params = {"w": 1920, "h": 1080}
+        self.core.estimated_vf_fps = 50.0
+        self.core.video_bitrate = 7_200_000
+        self.core.hwdec_current = "vaapi"
+        self.core.audio_codec_name = "ac3"
+        self.core.audio_params = {"channel-count": 6}
+        self.core.audio_bitrate = 448_000
+        self.core.frame_drop_count = 1
+        self.core.decoder_frame_drop_count = 0
+        self.core.demuxer_cache_duration = 2.4
+        self.window.local_backend.running = True
+        self.window.local_backend.api.return_value.grid.return_value = [
+            {"subs": 1, "signal": 52428, "signal_scale": 1, "snr": 14300, "snr_scale": 2, "bps": 8_500_000}
+        ]
+        self.player.connection = self.preferences.connection
+        self.player.set_state("playing")
+        self.window.show()
+        self.window.activateWindow()
+        self.window.video.setFocus()
+        APP.processEvents()
+
+        QTest.keyClick(self.window.video, Qt.Key.Key_I)
+        self.assertFalse(self.window.stream_info.isHidden())
+        if self.window._info_worker is not None:
+            self.window._info_worker.join(timeout=2)
+        for _ in range(4):
+            APP.processEvents()
+        self.assertIn("H264", self.window.stream_info.values["video"].text())
+        self.assertIn("1920×1080", self.window.stream_info.values["video"].text())
+        self.assertEqual(self.window.stream_info.values["decoder"].text(), "Hardware (vaapi)")
+        self.assertIn("5.1", self.window.stream_info.values["audio"].text())
+        self.assertEqual(self.window.stream_info.values["signal"].text(), "80%")
+        self.assertEqual(self.window.stream_info.values["snr"].text(), "14.3 dB")
+
+        QTest.keyClick(self.window.video, Qt.Key.Key_I)
+        self.assertTrue(self.window.stream_info.isHidden())
+        self.assertFalse(self.window.info_timer.isActive())
 
     def test_without_bundled_backend_watch_is_disabled_and_no_remote_fallback(self):
         self.window.local_backend = None
@@ -937,3 +1078,116 @@ class QtTests(unittest.TestCase):
         self.window.close()
         self.assertFalse(self.player.recovery_timer.isActive())
         self.assertIsNone(self.player._recovery_target)
+
+    def test_media_state_and_media_seek_expose_active_timeshift(self):
+        self.player.connection = self.preferences.connection
+        self.player.set_state("playing")
+        self.player.timeshift_status = {"enabled": False, "available": True, "paused": False}
+        state = self.window.media_state()
+        self.assertFalse(state["can_seek"])
+        self.assertEqual(state["position_us"], 0)
+        self.assertEqual(state["length_us"], 0)
+        with patch.object(self.player, "timeshift_action") as action:
+            self.assertFalse(self.window.media_seek(-15.0))
+            action.assert_not_called()
+
+        self.player.timeshift_status = {
+            "enabled": True,
+            "available": True,
+            "paused": True,
+            "timeline_seconds": 120.0,
+            "available_seconds": 120.0,
+            "behind_live_seconds": 30.0,
+        }
+        state = self.window.media_state()
+        self.assertTrue(state["can_seek"])
+        self.assertEqual(state["length_us"], 120_000_000)
+        self.assertEqual(state["position_us"], 90_000_000)
+        with patch.object(self.player, "timeshift_action") as action:
+            self.assertTrue(self.window.media_seek(-15.0))
+            action.assert_called_once_with("seek", -15.0)
+            self.assertFalse(self.window.media_seek(0))
+            self.assertFalse(self.window.media_seek(float("nan")))
+
+    def test_tv_guide_shortcut_button_popover_and_stay_open_tuning(self):
+        self.assertFalse(self.window.guide_button.isEnabled())
+        self.window.local_backend.playback.side_effect = lambda uuid, name: (
+            Connection(channel_uuid=uuid, channel_name=name), "private")
+        self.window.set_catalogue([("a" * 32, "Das Erste HD"), ("b" * 32, "ZDF HD")])
+        self.assertTrue(self.window.guide_button.isEnabled())
+        now = time.time()
+        self.window.guide.cache["a" * 32] = [{
+            "start": now - 300, "stop": now + 900, "title": "Tagesschau",
+            "subtitle": "Abendausgabe", "description": "Evening news headlines.", "genre": [0x20],
+        }]
+        self.window.guide.cache["b" * 32] = [{
+            "start": now - 300, "stop": now + 900, "title": "heute",
+            "description": "Main news bulletin.", "genre": [0x20],
+        }]
+        self.window.guide.publish()
+
+        # Typing 'g' in the sidebar search box must not hijack text input.
+        self.window.set_sidebar_visible(True)
+        self.window.search.setFocus()
+        APP.processEvents()
+        QTest.keyClick(self.window.search, Qt.Key.Key_G)
+        self.assertEqual(self.window.search.text(), "g")
+        self.assertIsNone(self.window.guide_dialog)
+        self.window.search.clear()
+
+        # Pressing G on the video opens the modeless TV Guide.
+        self.window.video.setFocus()
+        APP.processEvents()
+        QTest.keyClick(self.window.video, Qt.Key.Key_G)
+        APP.processEvents()
+        self.assertIsNotNone(self.window.guide_dialog)
+        self.assertTrue(self.window.guide_dialog.isVisible())
+
+        # Tuning from the guide switches channels while keeping the guide open.
+        self.window.guide_dialog.timeline.select_channel("b" * 32)
+        self.window.guide_dialog.details.watch_button.click()
+        APP.processEvents()
+        self.assertEqual(self.window.channel_selector.currentData(), "b" * 32)
+        self.assertEqual(self.window.guide_dialog.active_channel, "b" * 32)
+        self.assertTrue(self.window.guide_dialog.isVisible())
+
+        # Clicking the control bar TV Guide button toggles it closed.
+        self.window.guide_button.click()
+        APP.processEvents()
+        self.assertFalse(self.window.guide_dialog.isVisible())
+
+        # Clicking the programme line shows synopsis in Now/Next popover, and its button opens the TV Guide.
+        self.window.guide.events = self.window.guide.cache["a" * 32]
+        self.window.show_programme_popover()
+        APP.processEvents()
+        self.assertTrue(self.window.programme_popover.isVisible())
+        self.assertIn("Evening news headlines.", self.window.programme_popover.synopsis.text())
+        self.window.programme_popover.guide_button.click()
+        APP.processEvents()
+        self.assertFalse(self.window.programme_popover.isVisible())
+        self.assertTrue(self.window.guide_dialog.isVisible())
+
+    def test_set_catalogue_fast_refreshes_sidebar_programmes_on_startup(self):
+        now = time.time()
+        programmes = {
+            "a" * 32: [{"title": "Tagesschau", "start": now - 100, "stop": now + 900}],
+            "b" * 32: [{"title": "heute", "start": now - 100, "stop": now + 900}],
+            "c" * 32: [{"title": "arte Journal", "start": now - 100, "stop": now + 900}],
+        }
+        self.window.local_backend.api.return_value.request.side_effect = (
+            lambda _endpoint, **kwargs: {"entries": programmes.get(kwargs.get("channel"), [])}
+        )
+        with patch("satip_desktop.epg.time.monotonic", return_value=10.0):
+            self.window.set_catalogue([
+                ("a" * 32, "Das Erste HD"),
+                ("b" * 32, "ZDF HD"),
+                ("c" * 32, "arte HD"),
+            ])
+            for _ in range(6):
+                if self.window.guide.worker is not None:
+                    self.window.guide.worker.join(2)
+                APP.processEvents()
+        selector = self.window.channel_selector
+        self.assertEqual(selector.itemData(0, PROGRAMME_ROLE), "Tagesschau")
+        self.assertEqual(selector.itemData(1, PROGRAMME_ROLE), "heute")
+        self.assertEqual(selector.itemData(2, PROGRAMME_ROLE), "arte Journal")

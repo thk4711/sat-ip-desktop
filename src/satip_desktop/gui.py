@@ -1,140 +1,39 @@
 """Native viewing window for the bundled SAT-IP receiver."""
 from dataclasses import replace
+import html
+import math
 import threading
 import time
-import html
 
-from PySide6.QtCore import Qt, QTimer, Signal, QEvent, QSize, QPoint, QPropertyAnimation, QEasingCurve
-from PySide6.QtGui import QAction, QKeySequence, QGuiApplication
+from PySide6.QtCore import QCoreApplication, Qt, QTimer, Signal, QEvent, QPoint, QSize, QPropertyAnimation, QEasingCurve
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QGuiApplication
 from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QLineEdit,
-                              QSlider, QVBoxLayout, QWidget, QToolButton, QGridLayout, QFrame,
-                              QPushButton, QMessageBox, QDialogButtonBox, QSizePolicy,
-                              QGraphicsOpacityEffect, QTabWidget, QTextBrowser)
+                              QSlider, QVBoxLayout, QWidget, QToolButton, QGridLayout,
+                              QPushButton, QMessageBox, QSizePolicy)
 
 from .config import save_preferences
+from .dialogs import (
+    AboutDialog,
+    Fader,
+    ProgrammePopover,
+    SHORTCUTS as SHORTCUTS,
+    ShortcutsDialog,
+    StatusPage,
+    StreamInfoOverlay,
+    application_version as application_version,
+)
+from .playback import format_audio_track, format_subtitle_track
 from .player import Player
 from .video import Video
 from .epg import ProgrammeGuide, current_next, programme_text
+from .logos import LogoStore
 from .desktop_services import MprisService, ScreenInhibitor
 from .widgets import (ChannelList, ProgrammeLabel, Timeline, icon_button, recolor_icons,
                       set_button_icon, symbolic_icon, PROGRAMME_ROLE)
 
 
-SHORTCUTS = (
-    ("Playback", (("Space", "Pause or resume"), ("Page Up / Page Down", "Skip back or forward 30 seconds"),
-                  ("Home", "Return to live TV"), ("↑ / ↓", "Previous or next channel"),
-                  ("← / →", "Volume down or up"), ("M", "Mute"))),
-    ("Window", (("F / F11", "Toggle fullscreen"), ("Esc", "Leave fullscreen"), ("F9", "Show channel list"),
-                ("Ctrl+F", "Search channels"), ("Tab", "Show and focus the controls in fullscreen"),
-                ("Ctrl+,", "Preferences"),
-                ("Ctrl+?", "Keyboard shortcuts"), ("Ctrl+Q", "Quit"))),
-)
-
-
 def wayland():
     return QGuiApplication.platformName().startswith("wayland")
-
-
-def application_version():
-    from importlib.metadata import PackageNotFoundError, version
-    try:
-        return version("satip-desktop")
-    except PackageNotFoundError:
-        from . import __version__
-        return __version__
-
-
-class Fader:
-    """Fade a floating widget in and out instead of popping it."""
-    def __init__(self, widget, duration):
-        self.widget = widget
-        self.effect = QGraphicsOpacityEffect(widget)
-        self.effect.setOpacity(1.0)
-        self.effect.setEnabled(False)
-        widget.setGraphicsEffect(self.effect)
-        self.animation = QPropertyAnimation(self.effect, b"opacity", widget)
-        self.animation.setDuration(duration)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.animation.finished.connect(self.finished)
-        self.hiding = False
-
-    def run(self, end):
-        self.animation.stop()
-        duration = self.animation.duration()
-        if duration <= 0:
-            self.effect.setOpacity(end)
-            self.finished()
-            return
-        self.effect.setEnabled(True)
-        self.animation.setStartValue(self.effect.opacity())
-        self.animation.setEndValue(end)
-        self.animation.start()
-
-    def fade_in(self):
-        if self.widget.isVisible() and not self.hiding:
-            return
-        if self.widget.isHidden():
-            self.effect.setOpacity(0.0)
-        self.hiding = False
-        self.widget.show()
-        self.widget.raise_()
-        self.run(1.0)
-
-    def fade_out(self):
-        if self.widget.isHidden() or self.hiding:
-            return
-        self.hiding = True
-        self.run(0.0)
-
-    def finished(self):
-        if self.hiding:
-            self.widget.hide()
-            self.hiding = False
-        self.effect.setOpacity(1.0)
-        # A disabled effect avoids off-screen rendering of a fully opaque widget.
-        self.effect.setEnabled(False)
-
-    def stop(self):
-        self.animation.stop()
-        self.hiding = False
-        self.effect.setOpacity(1.0)
-        self.effect.setEnabled(False)
-
-
-class ProgrammePopover(QFrame):
-    """Now and next programmes, opened from the programme line."""
-    def __init__(self, parent=None):
-        super().__init__(parent, Qt.WindowType.Popup)
-        self.setObjectName("popover")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        layout = QGridLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setHorizontalSpacing(16)
-        layout.setVerticalSpacing(6)
-        self.rows = []
-        for row, heading in enumerate(("Now", "Next")):
-            label = QLabel(heading)
-            label.setObjectName("title")
-            text = QLabel()
-            text.setTextFormat(Qt.TextFormat.PlainText)
-            text.setWordWrap(True)
-            text.setMinimumWidth(280)
-            layout.addWidget(label, row, 0, Qt.AlignmentFlag.AlignTop)
-            layout.addWidget(text, row, 1)
-            self.rows.append(text)
-
-    def show_programmes(self, events, now, anchor):
-        def describe(event):
-            from datetime import datetime
-            return (datetime.fromtimestamp(event["start"]).strftime("%H:%M") + "–" +
-                    datetime.fromtimestamp(event["stop"]).strftime("%H:%M") + "  " + event["title"])
-        current, following = current_next(events, now)
-        self.rows[0].setText(describe(current) if current else "No information")
-        self.rows[1].setText(describe(following) if following else "No information")
-        self.adjustSize()
-        point = anchor.mapToGlobal(QPoint(0, 0))
-        self.move(point.x(), point.y() - self.height() - 6)
-        self.show()
 
 
 def repolish(widget):
@@ -153,128 +52,9 @@ class Stage(QWidget):
         self.resized.emit()
 
 
-class StatusPage(QWidget):
-    """GNOME-style empty/error state: icon, title, one sentence and one action."""
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("statusPage")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(36, 36, 36, 36)
-        layout.setSpacing(12)
-        layout.addStretch()
-        self.icon = QLabel()
-        self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.icon)
-        layout.addSpacing(12)
-        self.title = QLabel()
-        self.title.setObjectName("heading")
-        self.title.setTextFormat(Qt.TextFormat.PlainText)
-        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.title)
-        self.description = QLabel()
-        self.description.setProperty("dim", True)
-        self.description.setTextFormat(Qt.TextFormat.PlainText)
-        self.description.setWordWrap(True)
-        self.description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.description.setFixedWidth(440)
-        self.description.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        layout.addWidget(self.description, 0, Qt.AlignmentFlag.AlignHCenter)
-        layout.addSpacing(12)
-        self.actions = QHBoxLayout()
-        self.actions.setSpacing(12)
-        self.actions.addStretch()
-        self.actions.addStretch()
-        layout.addLayout(self.actions)
-        layout.addStretch()
-        self.set_icon("tv")
-
-    def add_action(self, button):
-        self.actions.insertWidget(self.actions.count() - 1, button)
-
-    def set_icon(self, name):
-        dim = self.palette().color(self.palette().ColorRole.PlaceholderText)
-        self.icon.setPixmap(symbolic_icon(name, dim.name()).pixmap(QSize(96, 96), self.devicePixelRatioF()))
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "icon_name"):
-            self.set_icon(self.icon_name)
-
-    def show_state(self, icon, title):
-        self.icon_name = icon
-        self.set_icon(icon)
-        self.title.setText(title)
-
-
-class AboutDialog(QDialog):
-    """GNOME-style About window: identity, links, credits and licences."""
-    LICENCES = (
-        ("SAT-IP Desktop", "MIT License"),
-        ("Adwaita symbolic icons", "GNOME Project · LGPL-3.0 (elected upstream option)"),
-        ("Qt and PySide6", "The Qt Company and contributors · LGPL/GPL and component-specific terms; see bundled notices"),
-        ("python-mpv", "jaseg and contributors · LGPL-2.1-or-later (elected upstream option)"),
-        ("mpv and libmpv", "mpv developers · build-dependent LGPL/GPL; see bundled notices"),
-        ("Tvheadend", "Tvheadend contributors · GPL-3.0"),
-        ("FFmpeg", "FFmpeg developers · build-dependent LGPL/GPL; see bundled notices"),
-        ("Cantarell font", "Dave Crossland and contributors · SIL OFL 1.1"),
-        ("DejaVu Sans", "Bitstream and DejaVu contributors · Bitstream Vera / DejaVu terms"),
-        ("Python, ICU, scan tables and native libraries", "Respective contributors · see bundled per-component notices"),
-    )
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        from .desktop_entry import icon_path
-        from PySide6.QtGui import QIcon
-        self.setWindowTitle("About SAT-IP Desktop")
-        self.setMinimumWidth(420)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 16)
-        layout.setSpacing(6)
-        icon = QLabel()
-        icon.setPixmap(QIcon(str(icon_path())).pixmap(QSize(96, 96), self.devicePixelRatioF()))
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(icon)
-        name = QLabel("SAT-IP Desktop")
-        name.setObjectName("heading")
-        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(name)
-        self.version = QLabel(application_version())
-        self.version.setProperty("pill", True)
-        self.version.setProperty("dim", True)
-        self.version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.version.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.version)
-        summary = QLabel("Watch and pause free-to-air satellite TV from your SAT-IP tuner.")
-        summary.setWordWrap(True)
-        summary.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(summary)
-        layout.addSpacing(6)
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        credits = QTextBrowser()
-        credits.setOpenExternalLinks(True)
-        credits.setHtml("<p>Built with <a href='https://www.qt.io/qt-for-python'>Qt for Python</a>, "
-                        "<a href='https://mpv.io'>mpv</a> and <a href='https://tvheadend.org'>Tvheadend</a>.</p>"
-                        "<p>Icons from the <a href='https://gitlab.gnome.org/GNOME/adwaita-icon-theme'>"
-                        "Adwaita icon theme</a> by the GNOME Project.</p>")
-        self.tabs.addTab(credits, "Credits")
-        licences = QTextBrowser()
-        licences.setHtml("".join(f"<p><b>{html.escape(component)}</b><br>{html.escape(terms)}</p>"
-                                   for component, terms in self.LICENCES) +
-                         "<p>The AppImage includes licence texts in usr/share/licenses. "
-                         "Release assets include LICENSES.tar.gz and both source archives. "
-                         "Original MIT code does not relicense bundled dependencies.</p>")
-        self.tabs.addTab(licences, "Legal")
-        layout.addWidget(self.tabs, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self.resize(460, 520)
-
-
 class Window(QMainWindow):
     local_ready = Signal(object, str)
+    stream_info_ready = Signal(object, object)
     OVERLAY_TIMEOUT = 3000
     FADE_DURATION = 150
     SIDE_PANEL_WIDTH = 300
@@ -290,18 +70,29 @@ class Window(QMainWindow):
         self.demo_mode = False
         self.local_backend = None
         self.receiver_ready = False
-        self.receiver_problem = "Open Preferences to connect your tuner."
+        self.receiver_problem = self.tr("Open Preferences to connect your tuner.")
         self.catalogue = []
+        self.logo_store = LogoStore()
+        self.channel_service_refs = {}
         self.pending_channel = None
         self.backend_worker = None
         self.settings_dialog = None
+        self.guide_dialog = None
         self.settings_interrupted = False
         self._reconnect_toast = False
+        self.previous_channel_uuid = None
+        self._current_channel_uuid = None
+        self.zap_digits = ""
+        self._info_worker = None
         self.local_ready.connect(self.local_started, Qt.ConnectionType.QueuedConnection)
+        self.stream_info_ready.connect(self._apply_stream_info, Qt.ConnectionType.QueuedConnection)
         self.player = player or Player(self)
         self.player.timeshift_enabled = preferences.timeshift_enabled
         self.player.timeshift_gib = preferences.timeshift_gib
         self.player.audio_languages = [] if preferences.all_languages else preferences.audio_languages
+        self.player.prefer_surround = preferences.prefer_surround
+        self.player.include_accessibility_audio = preferences.include_accessibility_audio
+        self.player.hardware_decoding = preferences.hardware_decoding
         self.setWindowTitle("SAT-IP Desktop")
         self.resize(preferences.width, preferences.height)
         if (preferences.x is not None and not wayland()
@@ -324,15 +115,16 @@ class Window(QMainWindow):
         side.setContentsMargins(6, 12, 6, 6)
         side.setSpacing(6)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search channels")
-        self.search.setAccessibleName("Search channels")
+        self.search.setPlaceholderText(self.tr("Search channels"))
+        self.search.setAccessibleName(self.tr("Search channels"))
         self.search.setClearButtonEnabled(True)
         self.search.addAction(symbolic_icon("system-search"), QLineEdit.ActionPosition.LeadingPosition)
         self.search.textChanged.connect(lambda text: self.channel_selector.filter(text))
         self.search.returnPressed.connect(self.activate_search)
         side.addWidget(self.search)
         self.channel_selector = ChannelList()
-        self.channel_selector.setAccessibleName("Favourite channel")
+        self.channel_selector.set_logo_store(self.logo_store)
+        self.channel_selector.setAccessibleName(self.tr("Favourite channel"))
         self.channel_selector.currentIndexChanged.connect(self.select_favourite)
         side.addWidget(self.channel_selector, 1)
         self.side_panel.setVisible(False)
@@ -364,6 +156,16 @@ class Window(QMainWindow):
         self.toast.hide()
         self.toast_fader = Fader(self.toast, self.FADE_DURATION)
         self.toast_timer = QTimer(self, singleShot=True, interval=5000, timeout=self.toast_fader.fade_out)
+        self.zap_osd = QLabel(self.stage)
+        self.zap_osd.setObjectName("osd")
+        self.zap_osd.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.zap_osd.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.zap_osd.setTextFormat(Qt.TextFormat.PlainText)
+        self.zap_osd.setMargin(12)
+        self.zap_osd.hide()
+        self.zap_timer = QTimer(self, singleShot=True, interval=1200, timeout=self.commit_zap)
+        self.stream_info = StreamInfoOverlay(self.stage)
+        self.info_timer = QTimer(self, interval=1500, timeout=self.refresh_stream_info)
         main.addWidget(self.stage, 1)
 
         # One control bar: docked below the video in a window, floating over it in fullscreen.
@@ -387,10 +189,10 @@ class Window(QMainWindow):
         self.timeshift_label.setWordWrap(True)
         self.timeshift_label.setVisible(False)
         timeline.addWidget(self.timeshift_label)
-        self.live_button = QPushButton("LIVE")
+        self.live_button = QPushButton(self.tr("LIVE"))
         self.live_button.setProperty("pill", True)
-        self.live_button.setAccessibleName("Return to live TV")
-        self.live_button.setToolTip("Return to live TV and clear buffered history")
+        self.live_button.setAccessibleName(self.tr("Return to live TV"))
+        self.live_button.setToolTip(self.tr("Return to live TV and clear buffered history"))
         self.live_button.setCursor(Qt.CursorShape.PointingHandCursor)
         timeline.addWidget(self.live_button)
         self.timeline_row.setVisible(False)
@@ -398,9 +200,13 @@ class Window(QMainWindow):
         self.toolbar = QHBoxLayout()
         self.toolbar.setSpacing(6)
         controls.addLayout(self.toolbar)
-        self.sidebar_button = icon_button("Show channel list", "sidebar-show")
+        self.sidebar_button = icon_button(self.tr("Show channel list"), "sidebar-show")
         self.sidebar_button.setCheckable(True)
         self.sidebar_button.toggled.connect(self.set_sidebar_visible)
+        self.guide_button = icon_button(self.tr("TV Guide"), "view-list")
+        self.guide_button.setToolTip(self.tr("Show TV Guide (G)"))
+        self.guide_button.setEnabled(False)
+        self.guide_button.clicked.connect(self.toggle_guide)
         self.guide = ProgrammeGuide(self)
         self.guide.changed.connect(self.programme_changed)
         self.guide.catalogue_changed.connect(self.refresh_channel_titles)
@@ -412,32 +218,36 @@ class Window(QMainWindow):
         self.channel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.programme = ProgrammeLabel()
         self.programme.setObjectName("subtitle")
-        self.programme.set_programme("Programme information unavailable", "Next programme information unavailable")
+        self.programme.set_programme(
+            QCoreApplication.translate("epg", "Programme information unavailable"),
+            QCoreApplication.translate("epg", "Next programme information unavailable"),
+        )
         self.programme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.programme.installEventFilter(self)
         self.programme_popover = ProgrammePopover(self)
+        self.programme_popover.guide_requested.connect(self.show_guide)
         titles.addWidget(self.channel)
         titles.addWidget(self.programme)
-        self.pause_button = icon_button("Pause", "media-playback-pause")
+        self.pause_button = icon_button(self.tr("Pause"), "media-playback-pause")
         self.pause_button.setIconSize(QSize(20, 20))
         self.pause_button.setMinimumSize(42, 42)
-        self.back_button = icon_button("Back 30 seconds", "media-seek-backward")
-        self.forward_button = icon_button("Forward 30 seconds", "media-seek-forward")
+        self.back_button = icon_button(self.tr("Back 30 seconds"), "media-seek-backward")
+        self.forward_button = icon_button(self.tr("Forward 30 seconds"), "media-seek-forward")
         self.pause_button.clicked.connect(lambda: self.player.timeshift_action("pause"))
         self.back_button.clicked.connect(lambda: self.player.timeshift_action("seek", -30))
         self.forward_button.clicked.connect(lambda: self.player.timeshift_action("seek", 30))
         self.live_button.clicked.connect(lambda: self.player.timeshift_action("live"))
         for button in (self.pause_button, self.back_button, self.forward_button, self.live_button):
             button.setEnabled(False)
-        self.retry_button = QPushButton("Retry playback")
+        self.retry_button = QPushButton(self.tr("Retry playback"))
         self.retry_button.setProperty("suggested", True)
-        self.retry_button.setAccessibleName("Retry playback")
-        self.retry_button.setToolTip("Try opening the selected channel again")
+        self.retry_button.setAccessibleName(self.tr("Retry playback"))
+        self.retry_button.setToolTip(self.tr("Try opening the selected channel again"))
         self.retry_button.hide()
         self.retry_button.clicked.connect(self.play)
-        self.setup_button = QPushButton("Set Up TV")
+        self.setup_button = QPushButton(self.tr("Set Up TV"))
         self.setup_button.setProperty("suggested", True)
-        self.setup_button.setAccessibleName("Set up your tuner")
+        self.setup_button.setAccessibleName(self.tr("Set up your tuner"))
         self.setup_button.hide()
         self.setup_button.clicked.connect(lambda: self.configure_receiver())
         self.status_page.add_action(self.retry_button)
@@ -445,35 +255,49 @@ class Window(QMainWindow):
         self.volume = QSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setValue(preferences.volume)
-        self.volume.setAccessibleName("Volume")
+        self.volume.setAccessibleName(self.tr("Volume"))
         self.volume.setFixedWidth(110)
-        self.volume.setToolTip("Volume")
-        self.mute = icon_button("Mute", "audio-volume-high")
+        self.volume.setToolTip(self.tr("Volume"))
+        self.tracks_button = QToolButton()
+        self.tracks_button.setText(self.tr("Tracks"))
+        self.tracks_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.tracks_button.setAccessibleName(self.tr("Audio and subtitles"))
+        self.tracks_button.setToolTip(self.tr("Switch audio tracks and subtitles"))
+        self.tracks_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.tracks_button.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
+        self.tracks_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tracks_button.setEnabled(False)
+        self.tracks_menu = QMenu(self)
+        self.tracks_button.setMenu(self.tracks_menu)
+        self.mute = icon_button(self.tr("Mute"), "audio-volume-high")
         self.mute.setCheckable(True)
         self.mute.setChecked(preferences.mute)
         self.update_mute_icon()
-        self.fullscreen_button = icon_button("Fullscreen", "view-fullscreen")
-        self.menu_button = icon_button("Main menu", "open-menu")
+        self.fullscreen_button = icon_button(self.tr("Fullscreen"), "view-fullscreen")
+        self.menu_button = icon_button(self.tr("Main menu"), "open-menu")
         self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu_button.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
         self.menu = QMenu(self)
-        self.receiver_button = self.add_action("Preferences", "Ctrl+,", self.configure_receiver)
+        self.guide_action = self.add_action(self.tr("TV Guide"), None, self.toggle_guide)
+        self.info_action = self.add_action(self.tr("Stream Info"), None, self.toggle_stream_info)
+        self.receiver_button = self.add_action(self.tr("Preferences"), "Ctrl+,", self.configure_receiver)
         self.menu.addSeparator()
-        self.add_action("Keyboard Shortcuts", "Ctrl+?", self.show_shortcuts)
-        self.add_action("About SAT-IP Desktop", None, self.show_about)
-        self.add_action("Quit", QKeySequence.StandardKey.Quit, self.close)
+        self.add_action(self.tr("Keyboard Shortcuts"), "Ctrl+?", self.show_shortcuts)
+        self.add_action(self.tr("About SAT-IP Desktop"), None, self.show_about)
+        self.add_action(self.tr("Quit"), QKeySequence.StandardKey.Quit, self.close)
         self.menu_button.setMenu(self.menu)
         for keys, slot in (("F9", lambda: self.sidebar_button.toggle()), ("Ctrl+F", self.focus_search),
                            ("Ctrl+W", self.close)):
             action = QAction(self, shortcut=QKeySequence(keys), triggered=slot)
             self.addAction(action)
         self.toolbar.addWidget(self.sidebar_button)
+        self.toolbar.addWidget(self.guide_button)
         self.toolbar.addSpacing(6)
         self.toolbar.addLayout(titles, 1)
         for control in (self.back_button, self.pause_button, self.forward_button):
             self.toolbar.addWidget(control)
         self.toolbar.addStretch(1)
-        for control in (self.mute, self.volume, self.fullscreen_button, self.menu_button):
+        for control in (self.tracks_button, self.mute, self.volume, self.fullscreen_button, self.menu_button):
             self.toolbar.addWidget(control)
         main.addWidget(self.controls)
         self.overlay_timer = QTimer(self, singleShot=True, interval=self.OVERLAY_TIMEOUT,
@@ -495,6 +319,8 @@ class Window(QMainWindow):
         self.player.state_changed.connect(self.state_changed)
         self.player.reconnecting.connect(self.reconnecting_changed)
         self.player.error.connect(self.show_error)
+        self.player.notice.connect(self.show_toast)
+        self.player.tracks_changed.connect(self.tracks_changed)
         self.player.closed.connect(self.finish_shutdown, Qt.ConnectionType.QueuedConnection)
         self.player.timeshift_changed.connect(self.timeshift_changed)
         self.player.timeshift_changed.connect(self.timeshift_feedback)
@@ -503,8 +329,8 @@ class Window(QMainWindow):
         self.restore_sidebar = preferences.sidebar_visible
         self.search.installEventFilter(self)
         self.channel_selector.installEventFilter(self)
-        self.status_page.show_state("tv", "Getting Ready…")
-        self.status.setText("Getting ready…")
+        self.status_page.show_state("tv", self.tr("Getting Ready…"))
+        self.status.setText(self.tr("Getting ready…"))
 
     def add_action(self, text, shortcut, slot):
         action = QAction(text, self)
@@ -516,37 +342,14 @@ class Window(QMainWindow):
         return action
 
     def show_shortcuts(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Keyboard Shortcuts")
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(24, 18, 24, 18)
-        layout.setSpacing(6)
-        for section, rows in SHORTCUTS:
-            heading = QLabel(section)
-            heading.setObjectName("title")
-            layout.addSpacing(6)
-            layout.addWidget(heading)
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(24)
-            for row, (keys, description) in enumerate(rows):
-                label = QLabel(description)
-                key = QLabel(keys)
-                key.setProperty("dim", True)
-                grid.addWidget(label, row, 0)
-                grid.addWidget(key, row, 1, Qt.AlignmentFlag.AlignRight)
-            layout.addLayout(grid)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addSpacing(12)
-        layout.addWidget(buttons)
-        dialog.exec()
+        ShortcutsDialog(self).exec()
 
     def show_about(self):
         AboutDialog(self).exec()
 
     def update_mute_icon(self):
         muted = self.mute.isChecked()
-        set_button_icon(self.mute, "Unmute" if muted else "Mute",
+        set_button_icon(self.mute, self.tr("Unmute") if muted else self.tr("Mute"),
                         "audio-volume-muted" if muted else "audio-volume-high")
 
     def eventFilter(self, watched, event):
@@ -575,13 +378,58 @@ class Window(QMainWindow):
         self.overlay_timer.stop()
         self.programme_popover.show_programmes(self.guide.events, time.time(), self.programme)
 
+    def _active_channel_uuid(self):
+        connection = self.player.connection
+        if connection and self.player.state in ("loading", "playing", "reconnecting"):
+            return connection.channel_uuid
+        return self.channel_selector.currentData() or ""
+
+    def show_guide(self):
+        if self.shutting_down:
+            return
+        if self.guide_dialog is None:
+            from .guide_dialog import GuideDialog
+            self.guide_dialog = GuideDialog(
+                self.guide,
+                self.catalogue,
+                self._active_channel_uuid(),
+                self,
+                logo_store=self.logo_store,
+                service_refs=self.channel_service_refs,
+            )
+            self.guide_dialog.tune_requested.connect(self.tune_channel)
+        active = self._active_channel_uuid()
+        self.guide_dialog.set_catalogue(self.catalogue, active, service_refs=self.channel_service_refs)
+        self.guide_dialog.open_for_channel(active)
+
+    def toggle_guide(self):
+        if self.guide_dialog is not None and self.guide_dialog.isVisible():
+            self.guide_dialog.close()
+            self.video.setFocus()
+        else:
+            self.show_guide()
+
+    def tune_channel(self, channel_uuid):
+        if self.shutting_down:
+            return
+        index = self.channel_selector.findData(channel_uuid)
+        if index < 0:
+            return
+        if index == self.channel_selector.currentIndex():
+            if self.player.state in ("idle", "error"):
+                self.select_favourite(index)
+        else:
+            self.channel_selector.setCurrentIndex(index)
+        if self.guide_dialog is not None:
+            self.guide_dialog.set_active_channel(channel_uuid)
+
     def set_sidebar_visible(self, visible):
         if self.overlay_mode():
             self.slide_panel(visible)
         else:
             self.panel_animation.stop()
             self.side_panel.setVisible(visible)
-        set_button_icon(self.sidebar_button, "Hide channel list" if visible else "Show channel list", "sidebar-show")
+        set_button_icon(self.sidebar_button, self.tr("Hide channel list") if visible else self.tr("Show channel list"), "sidebar-show")
         if self.sidebar_button.isChecked() != visible:
             self.sidebar_button.setChecked(visible)
         if visible and self.channel_selector.currentItem() is not None:
@@ -661,6 +509,12 @@ class Window(QMainWindow):
         self.toast.setFixedWidth(max(120, toast))
         self.toast.adjustSize()
         self.toast.move((width - self.toast.width()) // 2, 24)
+        if hasattr(self, "zap_osd") and self.zap_osd.isVisible():
+            self.zap_osd.adjustSize()
+            self.zap_osd.move(max(24, width - self.zap_osd.width() - 24), 24)
+        if hasattr(self, "stream_info") and self.stream_info.isVisible():
+            self.stream_info.adjustSize()
+            self.stream_info.move(24, 24)
 
     def reveal_overlay(self):
         if not self.overlay_mode() or self.shutting_down:
@@ -675,7 +529,9 @@ class Window(QMainWindow):
     def hide_overlay(self):
         if not self.overlay_mode():
             return
-        if (self.controls.underMouse() or self.menu.isVisible() or self.programme_popover.isVisible()
+        if (self.controls.underMouse() or self.menu.isVisible() or self.tracks_menu.isVisible()
+                or self.programme_popover.isVisible()
+                or (self.guide_dialog is not None and self.guide_dialog.isVisible())
                 or self.controls.isAncestorOf(self.focusWidget()) or self.player.timeshift_status.get("paused")):
             self.overlay_timer.start()
             return
@@ -731,12 +587,16 @@ class Window(QMainWindow):
 
     @staticmethod
     def reconnect_message(attempt, total):
-        return f"Reconnecting to channel (attempt {attempt} of {total})…"
+        return QCoreApplication.translate(
+            "Window", "Reconnecting to channel (attempt {attempt} of {total})…"
+        ).format(attempt=attempt, total=total)
 
     def state_changed(self, state):
         available = self.demo_mode or (self.local_backend is not None and self.receiver_ready)
         reconnecting = (state == "reconnecting"
                         or (state in ("loading", "stopping") and self.player.recovering()))
+        if hasattr(self, "tracks_button"):
+            self.tracks_button.setEnabled(state == "playing" and bool(self.player.available_audio_tracks))
         self.retry_button.setVisible(state == "error")
         self.retry_button.setEnabled(self.render_ready and available and self.backend_worker is None and state == "error")
         self.receiver_button.setEnabled(self.backend_worker is None and (reconnecting or state not in ("stopping", "broken")))
@@ -744,24 +604,34 @@ class Window(QMainWindow):
         connection = self.player.connection
         active_channel = connection.channel_uuid if connection and (state in ("loading", "playing") or reconnecting) else ""
         self.guide.select(self.local_backend if not self.demo_mode else None, active_channel)
+        if self.guide_dialog is not None:
+            self.guide_dialog.set_active_channel(active_channel)
         if reconnecting:
             attempt = self.player.recovery_attempt or 1
             total = len(self.player.RECOVERY_DELAYS)
             self.status.setText(self.reconnect_message(attempt, total))
-            page = ("network-wired", "Reconnecting…")
+            page = ("network-wired", self.tr("Reconnecting…"))
         else:
-            self.status.setText({"idle": "Choose a favourite channel to watch.",
-                                 "loading": "Opening channel…", "playing": "Playing",
-                                 "stopping": "Stopping…", "error": "Playback ended"}.get(state, state))
-            page = {"idle": ("tv", "No Channel Playing"), "loading": ("tv", "Opening Channel…"),
-                    "stopping": ("tv", "Stopping…"), "error": ("dialog-warning", "Playback Ended"),
-                    "broken": ("dialog-warning", "Restart Required")}.get(state, ("tv", ""))
+            self.status.setText({
+                "idle": self.tr("Choose a favourite channel to watch."),
+                "loading": self.tr("Opening channel…"),
+                "playing": self.tr("Playing"),
+                "stopping": self.tr("Stopping…"),
+                "error": self.tr("Playback ended"),
+            }.get(state, state))
+            page = {
+                "idle": ("tv", self.tr("No Channel Playing")),
+                "loading": ("tv", self.tr("Opening Channel…")),
+                "stopping": ("tv", self.tr("Stopping…")),
+                "error": ("dialog-warning", self.tr("Playback Ended")),
+                "broken": ("dialog-warning", self.tr("Restart Required")),
+            }.get(state, ("tv", ""))
         if self.backend_worker is not None:
-            self.status.setText("Connecting to your tuner…")
-            page = ("network-wired", "Connecting…")
+            self.status.setText(self.tr("Connecting to your tuner…"))
+            page = ("network-wired", self.tr("Connecting…"))
         elif not available:
             self.status.setText(self.receiver_problem)
-            page = ("network-wired", "No Tuner Connected")
+            page = ("network-wired", self.tr("No Tuner Connected"))
         self.status_page.show_state(*page)
         self.setup_button.setVisible(not available and self.backend_worker is None and not self.demo_mode
                                      and self.local_backend is not None and state not in ("stopping", "broken"))
@@ -773,6 +643,13 @@ class Window(QMainWindow):
         self.update_desktop_services()
         if state != "playing":
             self.video.unsetCursor()
+        if hasattr(self, "stream_info") and self.stream_info.isVisible():
+            if state == "playing":
+                if not self.info_timer.isActive():
+                    self.info_timer.start()
+                self.refresh_stream_info()
+            else:
+                self.info_timer.stop()
         if state == "idle" and self.render_ready and self.pending_channel is not None:
             QTimer.singleShot(0, self.play_pending)
         elif state in ("error", "broken"):
@@ -788,6 +665,7 @@ class Window(QMainWindow):
         self.channel_selector.setCurrentIndex(max(0, index))
         self.channel_selector.blockSignals(False)
         self.sidebar_button.setEnabled(bool(entries))
+        self.guide_button.setEnabled(bool(entries))
         if not entries:
             self.set_sidebar_visible(False)
         elif self.restore_sidebar:
@@ -796,8 +674,37 @@ class Window(QMainWindow):
                 self.sidebar_was_visible = True
             else:
                 self.set_sidebar_visible(True)
+        self._refresh_service_refs(entries)
+        self.channel_selector.set_service_refs(self.channel_service_refs)
         self.guide.configure(self.local_backend, [uuid for uuid, _name in entries])
+        self.guide.request_refresh()
         self.refresh_channel_titles()
+        if self.guide_dialog is not None:
+            self.guide_dialog.set_catalogue(
+                entries, self._active_channel_uuid(), service_refs=self.channel_service_refs
+            )
+
+    def _refresh_service_refs(self, entries=None):
+        entries = self.catalogue if entries is None else entries
+        if self.local_backend is None or not entries or not self.logo_store.available():
+            self.channel_service_refs = {}
+            return
+        try:
+            from .receiver import Receiver
+            from .resources import appdir
+            tables = (appdir() / "usr/share/dvb/dvb-s") if appdir() is not None else self.local_backend.directory
+            receiver = Receiver(self.local_backend, tables)
+            self.channel_service_refs = receiver.channel_service_refs([uuid for uuid, _name in entries])
+        except Exception:
+            self.channel_service_refs = {}
+
+    def refresh_logos(self):
+        self.logo_store.reload()
+        self._refresh_service_refs()
+        self.channel_selector.set_logo_store(self.logo_store)
+        self.channel_selector.set_service_refs(self.channel_service_refs)
+        if self.guide_dialog is not None:
+            self.guide_dialog.set_logo_store(self.logo_store, self.channel_service_refs)
 
     def programme_changed(self, text, tooltip):
         connection = self.player.connection
@@ -807,8 +714,9 @@ class Window(QMainWindow):
         self.setWindowTitle(f"{self.channel.text()} – SAT-IP Desktop" if self.channel.text() != "SAT-IP Desktop"
                             else "SAT-IP Desktop")
         if self.delayed():
-            text = "Live programme information · " + text
-            tooltip = "Live programme information · " + tooltip
+            prefix = self.tr("Live programme information · ")
+            text = prefix + text
+            tooltip = prefix + tooltip
         self.programme.set_programme(text, tooltip)
         self.update_desktop_services()
 
@@ -828,19 +736,126 @@ class Window(QMainWindow):
         paused = playing and status.get("paused", False)
         current, _following = current_next(self.guide.events, time.time())
         available = self.demo_mode or (self.local_backend is not None and self.receiver_ready)
+        can_seek = playing and bool(status.get("enabled", False)) and not self.shutting_down
+        timeline = (max(0.0, float(status.get("timeline_seconds", status.get("available_seconds", 0.0)) or 0.0))
+                    if can_seek else 0.0)
+        behind = max(0.0, float(status.get("behind_live_seconds", 0.0) or 0.0)) if can_seek else 0.0
+        length_us = round(timeline) * 1_000_000 if can_seek else 0
+        position_us = max(0, min(length_us, round((timeline - behind) * 1_000_000))) if can_seek else 0
         return {"channel_uuid": connection.channel_uuid if connection and state in ("loading", "playing", "reconnecting") else "",
                 "channel": self.channel.text(), "title": current["title"] if current else "", "art": "",
                 "status": "Paused" if paused else "Playing" if playing else "Stopped",
                 "volume": 0.0 if self.mute.isChecked() else self.volume.value() / 100,
                 "can_switch": len(self.catalogue) > 1 and not self.shutting_down,
                 "can_play": not self.shutting_down and (paused or (state == "error" and available)),
-                "can_pause": playing and not paused and status.get("available", False)}
+                "can_pause": playing and not paused and status.get("available", False),
+                "can_seek": can_seek, "position_us": position_us, "length_us": length_us}
 
     def step_channel(self, direction):
         if self.catalogue and not self.shutting_down:
             self.channel_selector.setCurrentIndex((self.channel_selector.currentIndex() + direction)
                                                   % len(self.catalogue))
             self.reveal_overlay()
+
+    def switch_last_channel(self):
+        if not self.catalogue or self.shutting_down or not self.previous_channel_uuid:
+            return False
+        target = self.previous_channel_uuid
+        index = self.channel_selector.findData(target)
+        if index < 0 or target == self._active_channel_uuid():
+            return False
+        self.channel_selector.setCurrentIndex(index)
+        self.reveal_overlay()
+        return True
+
+    def _update_zap_osd(self):
+        if not self.zap_digits:
+            self.zap_osd.hide()
+            return
+        number = int(self.zap_digits)
+        if 1 <= number <= len(self.catalogue):
+            text = f"{number} · {self.catalogue[number - 1][1]}"
+        else:
+            text = self.tr("{number} · No channel").format(number=number)
+        self.zap_osd.setText(text)
+        self.zap_osd.show()
+        self.zap_osd.raise_()
+        self.place_overlays()
+
+    def handle_zap_digit(self, digit):
+        if not self.catalogue or self.shutting_down:
+            return
+        if len(self.zap_digits) >= 4:
+            self.zap_digits = digit
+        else:
+            self.zap_digits += digit
+        self._update_zap_osd()
+        self.zap_timer.start()
+
+    def cancel_zap(self):
+        self.zap_timer.stop()
+        self.zap_digits = ""
+        self.zap_osd.hide()
+
+    def commit_zap(self):
+        self.zap_timer.stop()
+        digits, self.zap_digits = self.zap_digits, ""
+        self.zap_osd.hide()
+        if not digits or not self.catalogue or self.shutting_down:
+            return False
+        number = int(digits)
+        if 1 <= number <= len(self.catalogue):
+            index = number - 1
+            if index != self.channel_selector.currentIndex():
+                self.channel_selector.setCurrentIndex(index)
+            elif self.player.state in ("idle", "error"):
+                self.select_favourite(index)
+            self.reveal_overlay()
+            return True
+        self.show_toast(self.tr("Channel {number} is not in your favourites.").format(number=number))
+        return False
+
+    def toggle_stream_info(self):
+        if self.shutting_down:
+            return
+        if self.stream_info.isVisible():
+            self.info_timer.stop()
+            self.stream_info.hide()
+        else:
+            self.stream_info.update_info(self.channel.text(), {}, {})
+            self.stream_info.show()
+            self.stream_info.raise_()
+            self.place_overlays()
+            if self.player.state == "playing":
+                self.info_timer.start()
+                self.refresh_stream_info()
+
+    def refresh_stream_info(self):
+        if (self.shutting_down or not self.stream_info.isVisible()
+                or self.player.state != "playing"):
+            return
+        if self._info_worker is not None and self._info_worker.is_alive():
+            return
+        backend = self.local_backend if not self.demo_mode else None
+        def collect():
+            player_info = self.player.read_stream_info()
+            tuner_info = {}
+            if backend is not None and getattr(backend, "running", False):
+                try:
+                    from .receiver import format_input_status
+                    tuner_info = format_input_status(backend.api().grid("status/inputs"))
+                except Exception:
+                    tuner_info = {}
+            self.stream_info_ready.emit(player_info, tuner_info)
+        self._info_worker = threading.Thread(target=collect, name="stream-info", daemon=True)
+        self._info_worker.start()
+
+    def _apply_stream_info(self, player_info, tuner_info):
+        if self.shutting_down or not self.stream_info.isVisible():
+            return
+        self.stream_info.update_info(self.channel.text(), player_info or {}, tuner_info or {})
+        self.stream_info.raise_()
+        self.place_overlays()
 
     def media_play(self):
         if self.player.state == "playing" and self.player.timeshift_status.get("paused"):
@@ -858,6 +873,20 @@ class Window(QMainWindow):
             self.player.timeshift_action("pause")
         else:
             self.media_play()
+
+    def media_seek(self, delta_seconds):
+        if self.shutting_down or self.player.state != "playing":
+            return False
+        if not self.player.timeshift_status.get("enabled"):
+            return False
+        try:
+            delta = float(delta_seconds)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(delta) or delta == 0:
+            return False
+        self.player.timeshift_action("seek", delta)
+        return True
 
     def set_volume_fraction(self, value):
         if self.shutting_down:
@@ -883,7 +912,7 @@ class Window(QMainWindow):
         for button in (self.back_button, self.forward_button, self.live_button):
             button.setEnabled(active)
         paused = status.get("paused", False)
-        set_button_icon(self.pause_button, "Resume" if paused else "Pause",
+        set_button_icon(self.pause_button, self.tr("Resume") if paused else self.tr("Pause"),
                         "media-playback-start" if paused else "media-playback-pause")
         problem = status.get("problem", "")
         preparing = status.get("preparing", False)
@@ -899,20 +928,27 @@ class Window(QMainWindow):
         self.live_button.style().unpolish(self.live_button)
         self.live_button.style().polish(self.live_button)
         if active:
-            behind = f"{delay // 60}:{delay % 60:02d} behind live" if delay > 5 else "Live"
-            text = f"Paused · {behind}" if paused else behind
+            delay_text = f"{delay // 60}:{delay % 60:02d}"
+            behind = (
+                self.tr("{time} behind live").format(time=delay_text)
+                if delay > 5
+                else self.tr("Live")
+            )
+            text = self.tr("Paused · {status}").format(status=behind) if paused else behind
             if status.get("warning"):
                 expiry = status.get("position_expires_seconds")
                 text += " · " + status["warning"] + (f" ({expiry}s)" if expiry is not None else "")
             self.timeshift_label.setText(text)
-            self.timeshift_label.setToolTip(f"{history // 60}:{history % 60:02d} buffered")
+            self.timeshift_label.setToolTip(
+                self.tr("{time} buffered").format(time=f"{history // 60}:{history % 60:02d}")
+            )
         elif preparing:
-            self.timeshift_label.setText("Preparing time shifting…")
+            self.timeshift_label.setText(self.tr("Preparing time shifting…"))
         elif problem:
             self.timeshift_label.setText(problem)
             self.timeshift_label.setWordWrap(True)
         if not status.get("available"):
-            self.pause_button.setToolTip(problem or "Preparing time shifting…")
+            self.pause_button.setToolTip(problem or self.tr("Preparing time shifting…"))
         if hasattr(self, "guide"):
             self.programme_changed(*programme_text(self.guide.events, time.time()))
 
@@ -926,7 +962,7 @@ class Window(QMainWindow):
 
     def save_timeshift(self, enabled, budget):
         if not self.preferences_writable and not self.demo_mode:
-            self.show_error("Preferences cannot be saved: close the app and repair or move the malformed preferences file.")
+            self.show_error(self.tr("Preferences cannot be saved: close the app and repair or move the malformed preferences file."))
             return False
         preferences = replace(self.preferences, timeshift_enabled=enabled, timeshift_gib=budget)
         if not self.demo_mode:
@@ -939,9 +975,70 @@ class Window(QMainWindow):
         self.player.timeshift_gib = budget
         return True
 
+    def tracks_changed(self, audio_tracks, subtitle_tracks):
+        self.tracks_menu.clear()
+        playing = self.player.state == "playing"
+        self.tracks_button.setEnabled(playing and bool(audio_tracks))
+        if not audio_tracks:
+            self.tracks_button.setText(self.tr("Tracks"))
+            return
+        audio_header = self.tracks_menu.addAction(self.tr("Audio"))
+        audio_header.setEnabled(False)
+        audio_group = QActionGroup(self.tracks_menu)
+        audio_group.setExclusive(True)
+        for track in audio_tracks:
+            action = QAction(format_audio_track(track), self.tracks_menu)
+            action.setCheckable(True)
+            action.setChecked(bool(track.get("selected")))
+            track_id = track["id"]
+            action.triggered.connect(lambda _checked=False, tid=track_id: self.player.select_audio(tid))
+            audio_group.addAction(action)
+            self.tracks_menu.addAction(action)
+        self.tracks_menu.addSeparator()
+        sub_header = self.tracks_menu.addAction(self.tr("Subtitles"))
+        sub_header.setEnabled(False)
+        sub_group = QActionGroup(self.tracks_menu)
+        sub_group.setExclusive(True)
+        off_action = QAction(self.tr("Off"), self.tracks_menu)
+        off_action.setCheckable(True)
+        active_sub = any(t.get("selected") for t in subtitle_tracks)
+        off_action.setChecked(not active_sub)
+        off_action.triggered.connect(lambda _checked=False: self.player.select_subtitle(None))
+        sub_group.addAction(off_action)
+        self.tracks_menu.addAction(off_action)
+        for track in subtitle_tracks:
+            action = QAction(format_subtitle_track(track), self.tracks_menu)
+            action.setCheckable(True)
+            action.setChecked(bool(track.get("selected")))
+            track_id = track["id"]
+            action.triggered.connect(lambda _checked=False, tid=track_id: self.player.select_subtitle(tid))
+            sub_group.addAction(action)
+            self.tracks_menu.addAction(action)
+        self.tracks_button.setText(self.tr("Tracks · CC") if active_sub else self.tr("Tracks"))
+
+    def save_playback(self, hardware_decoding, prefer_surround, include_accessibility):
+        if not self.preferences_writable and not self.demo_mode:
+            self.show_error(self.tr("Preferences cannot be saved: close the app and repair or move the malformed preferences file."))
+            return False
+        preferences = replace(
+            self.preferences,
+            hardware_decoding=hardware_decoding,
+            prefer_surround=prefer_surround,
+            include_accessibility_audio=include_accessibility,
+        )
+        if not self.demo_mode:
+            try:
+                save_preferences(self.path, preferences)
+            except (OSError, ValueError):
+                return False
+        self.preferences = preferences
+        self.player.hardware_decoding = hardware_decoding
+        self.player.set_audio_policy(prefer_surround, include_accessibility)
+        return True
+
     def save_languages(self, all_languages, languages):
         if not self.preferences_writable:
-            self.show_error("Preferences cannot be saved: close the app and repair or move the malformed preferences file.")
+            self.show_error(self.tr("Preferences cannot be saved: close the app and repair or move the malformed preferences file."))
             return False
         preferences = replace(self.preferences, all_languages=all_languages, audio_languages=languages)
         try:
@@ -952,21 +1049,41 @@ class Window(QMainWindow):
         self.player.audio_languages = [] if all_languages else languages
         return True
 
+    def save_ui_language(self, ui_language):
+        if not self.preferences_writable and not self.demo_mode:
+            self.show_error(self.tr("Preferences cannot be saved: close the app and repair or move the malformed preferences file."))
+            return False
+        preferences = replace(self.preferences, ui_language=ui_language)
+        if not self.demo_mode:
+            try:
+                save_preferences(self.path, preferences)
+            except (OSError, ValueError):
+                return False
+        self.preferences = preferences
+        return True
+
     def refresh_channel_titles(self):
         if not hasattr(self, "channel_selector"):
             return
         now = time.time()
         self.channel_selector.blockSignals(True)
+        changed = False
         for i, (uuid, name) in enumerate(self.catalogue):
             current, _following = current_next(self.guide.for_channel(uuid), now)
-            text = f"{name} — {current['title']}" if current else name
-            self.channel_selector.setItemData(i, current["title"] if current else "", PROGRAMME_ROLE)
+            title = current["title"] if current else ""
+            if self.channel_selector.itemData(i, PROGRAMME_ROLE) != title:
+                self.channel_selector.setItemData(i, title, PROGRAMME_ROLE)
+                changed = True
+            text = f"{name} — {title}" if title else name
             tooltip = "<qt>" + html.escape(text) + "</qt>"
             if self.channel_selector.itemData(i, Qt.ItemDataRole.ToolTipRole) != tooltip:
                 self.channel_selector.setItemData(i, tooltip, Qt.ItemDataRole.ToolTipRole)
+                changed = True
         self.channel_selector.blockSignals(False)
-        self.channel_selector.viewport().update()
-        self.channel_selector.filter(self.search.text())
+        if changed:
+            self.channel_selector.viewport().update()
+        if changed or self.search.text():
+            self.channel_selector.filter(self.search.text())
 
     def restore_receiver(self):
         import json
@@ -980,7 +1097,7 @@ class Window(QMainWindow):
                 tuners = dict(result["tuners"])
                 frontend = saved.get("frontend")
                 if not tuners or (frontend and frontend not in tuners):
-                    raise ValueError("Your tuner is unavailable. Check its power and network connection, then open Preferences to retry.")
+                    raise ValueError(self.tr("Your tuner is unavailable. Check its power and network connection, then open Preferences to retry."))
                 if frontend:
                     receiver.remember(frontend, tuners[frontend], saved.get("position", 1))
                 path = self.local_backend.directory / "channels.json"
@@ -989,12 +1106,12 @@ class Window(QMainWindow):
                 self.local_ready.emit(entries, "")
             except Exception as error:
                 self.local_ready.emit([], str(error) if isinstance(error, ValueError) else
-                                      "Could not connect to your tuner. Open Preferences to retry.")
+                                      self.tr("Could not connect to your tuner. Open Preferences to retry."))
         self.backend_cancelled = threading.Event()
         self.receiver_ready = False
         self.receiver_button.setEnabled(False)
         self.retry_button.setEnabled(False)
-        self.status.setText("Connecting to your tuner…")
+        self.status.setText(self.tr("Connecting to your tuner…"))
         self.backend_worker = threading.Thread(target=restore, name="receiver-start", daemon=True)
         self.backend_worker.start()
 
@@ -1013,6 +1130,7 @@ class Window(QMainWindow):
         self.set_catalogue(entries)
         if entries:
             uuid, name = entries[self.channel_selector.currentIndex()]
+            self._current_channel_uuid = uuid
             connection, self.password = self.local_backend.playback(uuid, name)
             self.preferences = replace(self.preferences, connection=connection)
             self.channel.setText(name)
@@ -1023,10 +1141,15 @@ class Window(QMainWindow):
         if index < 0 or index >= len(self.catalogue) or self.local_backend is None or not self.receiver_ready:
             return
         uuid, name = self.catalogue[index]
+        if self._current_channel_uuid and self._current_channel_uuid != uuid:
+            self.previous_channel_uuid = self._current_channel_uuid
+        self._current_channel_uuid = uuid
         connection, self.password = self.local_backend.playback(uuid, name)
         self.preferences = replace(self.preferences, connection=connection)
         self.channel.setText(name)
         self.pending_channel = connection
+        if self.guide_dialog is not None:
+            self.guide_dialog.set_active_channel(uuid)
         if self.player.state in ("loading", "playing"):
             self.player.stop()
         elif self.player.state == "reconnecting":
@@ -1047,7 +1170,7 @@ class Window(QMainWindow):
         if self.settings_dialog is not None:
             return
         if self.local_backend is None and not self.demo_mode:
-            self.show_error("The bundled TV backend is unavailable. Use the AppImage to set up TV.")
+            self.show_error(self.tr("The bundled TV backend is unavailable. Use the AppImage to set up TV."))
             return
         if self.player.recovering():
             self.player.cancel_recovery(to_error=True)
@@ -1055,12 +1178,18 @@ class Window(QMainWindow):
         from .resources import appdir
         try:
             if self.demo_mode:
-                dialog = LocalSettingsDialog(self.preferences, self.save_timeshift, self)
+                dialog = LocalSettingsDialog(self.preferences, self.save_timeshift, self,
+                                             save_playback=self.save_playback,
+                                             logo_store=self.logo_store,
+                                             on_logos_changed=self.refresh_logos)
             else:
                 dialog = ReceiverDialog(self.local_backend, appdir() / "usr/share/dvb/dvb-s", self,
                                         source_ready=self.receiver_ready, before_change=self.interrupt_for_settings,
                                         preferences=self.preferences, save_timeshift=self.save_timeshift,
-                                        save_languages=self.save_languages,
+                                        save_languages=self.save_languages, save_playback=self.save_playback,
+                                        save_ui_language=self.save_ui_language,
+                                        logo_store=self.logo_store,
+                                        on_logos_changed=self.refresh_logos,
                                         first_run=not timeshift and not (self.local_backend.directory / "channels.json").exists())
             if timeshift:
                 dialog.show_page("timeshift")
@@ -1089,11 +1218,11 @@ class Window(QMainWindow):
                     self.select_favourite(self.channel_selector.currentIndex())
                 else:
                     self.receiver_ready = False
-                    self.show_error("TV setup could not apply the tuner settings. Open Preferences to retry.")
+                    self.show_error(self.tr("TV setup could not apply the tuner settings. Open Preferences to retry."))
             else:
                 self.play_pending()
         except (OSError, ValueError):
-            self.show_error("Could not open Preferences. Check that your settings folder is readable and try again.")
+            self.show_error(self.tr("Could not open Preferences. Check that your settings folder is readable and try again."))
         finally:
             self.settings_dialog = None
 
@@ -1108,9 +1237,13 @@ class Window(QMainWindow):
         if self.player.state in ("idle", "error"):
             completed(True)
             return
-        answer = QMessageBox.question(self.settings_dialog or self, "Interrupt TV?",
-                                      reason + " This stops TV and discards buffered history. "
-                                      "TV resumes live when you close Preferences. Continue?",
+        answer = QMessageBox.question(
+            self.settings_dialog or self,
+            self.tr("Interrupt TV?"),
+            self.tr(
+                "{reason} This stops TV and discards buffered history. "
+                "TV resumes live when you close Preferences. Continue?"
+            ).format(reason=reason),
                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                       QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
@@ -1154,7 +1287,7 @@ class Window(QMainWindow):
             if self.local_backend:
                 self.configure_receiver()
             else:
-                self.show_error("The bundled TV backend is unavailable. Use the AppImage to watch TV.")
+                self.show_error(self.tr("The bundled TV backend is unavailable. Use the AppImage to watch TV."))
             return
         self.player.play(self.preferences.connection, self.password)
         self.video.setFocus()
@@ -1177,7 +1310,7 @@ class Window(QMainWindow):
             self.showMaximized()
         else:
             self.showNormal()
-        set_button_icon(self.fullscreen_button, "Leave fullscreen" if fullscreen else "Fullscreen",
+        set_button_icon(self.fullscreen_button, self.tr("Leave fullscreen") if fullscreen else self.tr("Fullscreen"),
                         "view-restore" if fullscreen else "view-fullscreen")
         self.dock_side_panel(fullscreen)
         self.dock_controls(fullscreen)
@@ -1208,10 +1341,32 @@ class Window(QMainWindow):
             if not event.isAutoRepeat():
                 self.toggle_fullscreen()
         elif key == Qt.Key.Key_Escape:
-            if self.overlay_mode() and self.panel_open():
+            if self.zap_digits:
+                self.cancel_zap()
+            elif self.overlay_mode() and self.panel_open():
                 self.set_sidebar_visible(False)
             elif self.isFullScreen():
                 self.toggle_fullscreen()
+        elif Qt.Key.Key_0 <= key <= Qt.Key.Key_9 and self.catalogue:
+            self.handle_zap_digit(str(key - Qt.Key.Key_0))
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.zap_digits:
+            self.commit_zap()
+        elif key == Qt.Key.Key_Backspace:
+            if self.zap_digits:
+                self.zap_digits = self.zap_digits[:-1]
+                if self.zap_digits:
+                    self._update_zap_osd()
+                    self.zap_timer.start()
+                else:
+                    self.cancel_zap()
+            elif not event.isAutoRepeat():
+                self.switch_last_channel()
+        elif key == Qt.Key.Key_L:
+            if not event.isAutoRepeat():
+                self.switch_last_channel()
+        elif key == Qt.Key.Key_I:
+            if not event.isAutoRepeat():
+                self.toggle_stream_info()
         elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             self.volume.setValue(self.volume.value() + (5 if key == Qt.Key.Key_Right else -5))
         elif key in (Qt.Key.Key_Space, Qt.Key.Key_Pause, Qt.Key.Key_MediaTogglePlayPause):
@@ -1227,6 +1382,9 @@ class Window(QMainWindow):
         elif key == Qt.Key.Key_M:
             if not event.isAutoRepeat():
                 self.mute.setChecked(not self.mute.isChecked())
+        elif key == Qt.Key.Key_G:
+            if not event.isAutoRepeat():
+                self.toggle_guide()
         else:
             super().keyPressEvent(event)
             return
@@ -1240,6 +1398,10 @@ class Window(QMainWindow):
         if self.shutting_down:
             return
         self.shutting_down = True
+        self.zap_timer.stop()
+        self.info_timer.stop()
+        if self.guide_dialog is not None:
+            self.guide_dialog.close()
         self.guide.close()
         if self.backend_worker is not None:
             self.backend_cancelled.set()
@@ -1253,11 +1415,11 @@ class Window(QMainWindow):
             try:
                 save_preferences(self.path, self.preferences)
             except (OSError, ValueError):
-                self.show_error("Cannot save preferences during exit")
+                self.show_error(self.tr("Cannot save preferences during exit"))
         self.password = ""
         self.controls.setEnabled(False)
         self.side_panel.setEnabled(False)
-        self.show_error("Closing TV…")
+        self.show_error(self.tr("Closing TV…"))
         self.video.shutdown()
         self.player.shutdown()
 

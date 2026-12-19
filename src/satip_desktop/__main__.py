@@ -22,7 +22,29 @@ def main():
                         help="Test bundled Tvheadend startup/authentication/cleanup using a temporary profile (no tuner)")
     parser.add_argument("--install-desktop-entry", action="store_true",
                         help="Install a per-user launcher and icon for this AppImage (no TV startup)")
+    parser.add_argument("--language", choices=("system", "en", "de"), default=None,
+                        help="Override the interface language for this session (system, en, de)")
+    parser.add_argument("--check-updates", action="store_true",
+                        help="Check for a newer published release over HTTPS without opening a window")
     args = parser.parse_args()
+    if args.check_updates:
+        from .dialogs import application_version
+        from .updates import check_for_updates
+        current = application_version()
+        try:
+            info = check_for_updates(current)
+        except ValueError as failure:
+            print(f"Update check failed: {failure}", file=sys.stderr)
+            return 1
+        if info.available:
+            print(f"Update available: {info.latest_version} (current: {info.current_version})")
+            if info.release_url:
+                print(f"Release: {info.release_url}")
+            if info.zsync_url:
+                print(f"Delta (.zsync): {info.zsync_url}")
+        else:
+            print(f"SAT-IP Desktop {info.current_version} is up to date (latest: {info.latest_version}).")
+        return 0
     if args.install_desktop_entry:
         import os
         from .desktop_entry import install_desktop_entry
@@ -105,6 +127,8 @@ def main():
         preferences = load_preferences(args.preferences)
     except ValueError as failure:
         preferences, error = Preferences(), str(failure)
+    from .i18n import install_translations
+    install_translations(app, args.language or preferences.ui_language)
     demo = None
     if args.demo_file:
         from .demo import DemoServer
@@ -134,7 +158,13 @@ def main():
         else:
             QTimer.singleShot(0, window.configure_receiver)
     elif not demo:
-        window.show_error("The bundled TV backend is unavailable. Use the AppImage for TV setup and playback.")
+        from PySide6.QtCore import QCoreApplication
+        window.show_error(
+            QCoreApplication.translate(
+                "main",
+                "The bundled TV backend is unavailable. Use the AppImage for TV setup and playback.",
+            )
+        )
     try:
         return app.exec()
     finally:

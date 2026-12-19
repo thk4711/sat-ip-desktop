@@ -23,7 +23,7 @@ class ReceiverDialogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             dialog = self.connected_dialog(directory, preferences=Preferences(), save_timeshift=Mock())
             self.assertFalse(hasattr(dialog, "tabs"))
-            self.assertEqual(list(dialog.page_info), ["tuner", "channels", "languages", "timeshift"])
+            self.assertEqual(list(dialog.page_info), ["tuner", "channels", "languages", "playback", "timeshift", "logos"])
             for key in dialog.page_info:
                 dialog.show_page(key)
                 self.assertEqual(dialog.current_page(), key)
@@ -31,7 +31,8 @@ class ReceiverDialogTests(unittest.TestCase):
                 self.assertEqual(dialog.navigation.currentRow(), dialog.pages.currentIndex())
                 self.assertEqual(dialog.primary_button.text(),
                                  "Search" if key == "tuner" else
-                                 "Save and Close" if key == "channels" else "Save")
+                                 "Save and Close" if key == "channels" else
+                                 dialog.logos_page.primary_action_text() if key == "logos" else "Save")
             dialog.close()
 
     def test_first_run_locks_steps_until_connection_scan_and_language_save(self):
@@ -293,6 +294,98 @@ class ReceiverDialogTests(unittest.TestCase):
             dialog.receiver.prepare.assert_not_called()
             dialog.receiver.remember.assert_not_called()
             dialog.close()
+
+    def test_satellite_selector_tracks_diseqc_input_and_updates_search_heading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tables = Path(directory) / "tables"
+            tables.mkdir()
+            for name in ("Astra-1KR-19.2E", "Hotbird-13B-13.0E"):
+                (tables / name).write_text("[S]\nDELIVERY_SYSTEM = DVBS\nFREQUENCY = 11494000\n"
+                                          "POLARIZATION = HORIZONTAL\nSYMBOL_RATE = 22000000\n")
+            backend = Mock(directory=Path(directory), running=True, source="")
+            (backend.directory / "source.json").write_text(json.dumps({
+                "frontend": "tuner", "name": "Tuner", "position": 1, "url": "http://receiver/desc.xml",
+                "satellites": {"1": "19.2E", "2": "13.0E"},
+            }))
+            dialog = ReceiverDialog(backend, tables, first_run=True)
+            dialog.tuners.addItem("Tuner", "tuner")
+            self.assertEqual(dialog.satellite.currentData(), "19.2E")
+            self.assertEqual(dialog.search_row.heading.text(), "Astra 19.2°E")
+            dialog.position.setValue(2)
+            self.assertEqual(dialog.satellite.currentData(), "13.0E")
+            self.assertEqual(dialog.search_row.heading.text(), "Hotbird 13.0°E · Input 2")
+            dialog.close()
+
+    def test_playback_page_defaults_dirty_and_independent_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            save = Mock(return_value=True)
+            dialog = self.connected_dialog(directory, preferences=Preferences(), save_playback=save)
+            dialog.show_page("playback")
+            page = dialog.playback_page
+            self.assertFalse(page.dirty())
+            page.hardware_decoding.setChecked(True)
+            page.prefer_surround.setChecked(True)
+            page.include_accessibility.setChecked(True)
+            self.assertTrue(page.dirty())
+            dialog.primary_button.click()
+            save.assert_called_once_with(True, True, True)
+            self.assertFalse(page.dirty())
+            self.assertIn("Restart", page.status.text())
+            dialog.close()
+
+    def test_scan_mode_and_opt_in_parallel_tuner_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dialog = self.connected_dialog(directory)
+            self.assertEqual(dialog.scan_mode.currentData(), "full")
+            self.assertTrue(dialog.scan_mode.isEnabled())
+            self.assertTrue(dialog.parallel_row.isHidden())
+            # Exposing a sibling frontend on the same receiver reveals the opt-in toggle (unchecked by default).
+            dialog.receiver.devices = {
+                "tuner": {"url": "http://receiver/desc.xml", "device_uuid": "dev-1"},
+                "tuner-2": {"url": "http://receiver/desc.xml", "device_uuid": "dev-1"},
+            }
+            dialog.refresh_controls()
+            self.assertFalse(dialog.parallel_row.isHidden())
+            self.assertFalse(dialog.parallel_scan.isChecked())
+            self.assertTrue(dialog.parallel_scan.isEnabled())
+            dialog.scan_mode.setCurrentIndex(dialog.scan_mode.findData("quick"))
+            dialog.parallel_scan.setChecked(True)
+            dialog.receiver.scan = Mock(return_value=[])
+            dialog.scan()
+            dialog.worker.join(timeout=2)
+            APP.processEvents()
+            self.assertEqual(dialog.receiver.scan.call_args.kwargs["mode"], "quick")
+            self.assertTrue(dialog.receiver.scan.call_args.kwargs["parallel"])
+            dialog.close()
+
+    def test_export_and_import_favourites_and_settings_in_preferences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            save_lang = Mock(return_value=True)
+            save_play = Mock(return_value=True)
+            save_ts = Mock(return_value=True)
+            prefs = Preferences(audio_languages=["eng"], prefer_surround=True, hardware_decoding=True, timeshift_gib=10)
+            dialog = self.connected_dialog(directory, preferences=prefs, save_languages=save_lang,
+                                           save_playback=save_play, save_timeshift=save_ts)
+            c1 = {"service_uuid": "a" * 32, "name": "ARD HD", "languages": ["deu", "eng"], "satellite": "19.2E"}
+            c2 = {"service_uuid": "b" * 32, "name": "ZDF HD", "languages": ["deu"], "satellite": "19.2E"}
+            dialog.show_channels([c1, c2], [c2["service_uuid"], c1["service_uuid"]])
+            backup_path = Path(directory) / "my-backup.json"
+            self.assertTrue(dialog.export_backup_to(backup_path))
+            self.assertTrue(backup_path.is_file())
+
+            # Import into a fresh dialog with default preferences and empty favourites.
+            dialog2 = self.connected_dialog(directory, preferences=Preferences(), save_languages=save_lang,
+                                            save_playback=save_play, save_timeshift=save_ts)
+            dialog2.show_channels([c1, c2], [])
+            self.assertTrue(dialog2.import_backup_from(backup_path))
+            self.assertEqual(dialog2.favourite_order(), [c2["service_uuid"], c1["service_uuid"]])
+            save_lang.assert_called_with(False, ["eng"])
+            save_play.assert_called_with(True, True, False)
+            save_ts.assert_called_with(True, 10)
+            self.assertTrue(dialog2.playback_page.hardware_decoding.isChecked())
+            self.assertEqual(dialog2.timeshift_page.budget.value(), 10)
+            dialog.close()
+            dialog2.close()
 
     def setUp(self):
         self.discard = patch("satip_desktop.receiver_gui.QMessageBox.question",
