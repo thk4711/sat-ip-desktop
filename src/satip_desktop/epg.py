@@ -200,7 +200,7 @@ class ProgrammeGuide(QObject):
                     pass  # A read-only profile must never stop TV playback.
             self.loaded.emit(generation, channel, entries)
 
-        self.worker = threading.Thread(target=query, name="programme-metadata")
+        self.worker = threading.Thread(target=query, name="programme-metadata", daemon=True)
         self.worker.start()
 
     def completed(self, generation, channel, events):

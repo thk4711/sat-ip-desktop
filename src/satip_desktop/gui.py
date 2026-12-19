@@ -976,7 +976,7 @@ class Window(QMainWindow):
         self.receiver_button.setEnabled(False)
         self.retry_button.setEnabled(False)
         self.status.setText("Connecting to your tuner…")
-        self.backend_worker = threading.Thread(target=restore, name="receiver-start")
+        self.backend_worker = threading.Thread(target=restore, name="receiver-start", daemon=True)
         self.backend_worker.start()
 
     def local_started(self, entries, error):

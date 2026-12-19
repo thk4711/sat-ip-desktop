@@ -7,6 +7,9 @@ from dataclasses import replace
 from .config import load_preferences, Preferences, preferences_path
 
 
+SHUTDOWN_JOIN_TIMEOUT = 5
+
+
 def main():
     parser = argparse.ArgumentParser(description="SAT-IP Desktop television")
     parser.add_argument("--preferences", type=Path, default=preferences_path(),
@@ -136,13 +139,15 @@ def main():
         return app.exec()
     finally:
         window.guide.close()
-        if window.guide.worker:
-            window.guide.worker.join()
+        guide_worker = window.guide.worker
+        if guide_worker:
+            guide_worker.join(timeout=SHUTDOWN_JOIN_TIMEOUT)
         if demo:
             demo.close()
         if local:
-            if window.backend_worker:
-                window.backend_worker.join()
+            backend_worker = window.backend_worker
+            if backend_worker:
+                backend_worker.join(timeout=SHUTDOWN_JOIN_TIMEOUT)
             local.close()
 
 

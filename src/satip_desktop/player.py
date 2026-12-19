@@ -47,7 +47,11 @@ class Player(QObject):
         self.muted = False
         self.startup_pending = False
         self.startup_epoch = 0
+        self.track_thread = None
+        self.track_key = None
+        self.tracks_pending = False
         self.cache_thread = None
+        self.retire_thread = None
         self._event.connect(self._handle_event, Qt.ConnectionType.QueuedConnection)
         self._native_event.connect(self._handle_native_event, Qt.ConnectionType.QueuedConnection)
         self._tracks.connect(self._handle_tracks, Qt.ConnectionType.QueuedConnection)
@@ -60,6 +64,10 @@ class Player(QObject):
         self.timeout.setSingleShot(True)
         self.timeout.setInterval(15000)
         self.timeout.timeout.connect(lambda: self.fail("Channel load timed out"))
+        self.track_timer = QTimer(self)
+        self.track_timer.setSingleShot(True)
+        self.track_timer.setInterval(50)
+        self.track_timer.timeout.connect(self._read_tracks)
         self.cache_timer = QTimer(self)
         self.cache_timer.setSingleShot(True)
         self.cache_timer.setInterval(50)
@@ -202,15 +210,8 @@ class Player(QObject):
         if self.closing or self.state == "broken":
             return
         if event == "loaded" and self.state == "loading":
-            generation = self.generation
-            core = self.core
-            def tracks():
-                try:
-                    self._tracks.emit(generation, core.track_list)
-                except Exception:
-                    self._result.emit(generation, "command-error")
-            self.track_thread = threading.Thread(target=tracks, name="mpv-tracks")
-            self.track_thread.start()
+            self.tracks_pending = True
+            self._read_tracks()
         elif event == "ended":
             if self.state == "stopping" and self.retiring_timeshift is not None:
                 return  # Capture cleanup, not an old reader event, completes Stop.
@@ -228,9 +229,34 @@ class Player(QObject):
                 self.set_state("error")
                 self.error.emit("Playback stopped. Check the tuner and network connection, then try again.")
 
+    def _read_tracks(self):
+        if not self.tracks_pending or self.state != "loading" or self.closing or self.startup_pending:
+            return
+        key = (self.generation, self.startup_epoch)
+        if self.track_thread is not None and self.track_thread.is_alive():
+            if self.track_key == key:
+                self.tracks_pending = False
+                return
+            # Cancellation cannot interrupt a native read. Wait for the previous
+            # read to exit rather than overwriting self.track_thread.
+            self.track_timer.start()
+            return
+        self.tracks_pending = False
+        self.track_key = key
+        generation, core = self.generation, self.core
+        def tracks():
+            try:
+                self._tracks.emit(generation, core.track_list)
+            except Exception:
+                self._result.emit(generation, "command-error")
+        self.track_thread = threading.Thread(target=tracks, name="mpv-tracks")
+        self.track_thread.start()
+
     def _handle_tracks(self, generation, tracks):
         if generation != self.generation or self.state != "loading" or self.closing or self.startup_pending:
             return
+        self.tracks_pending = False
+        self.track_timer.stop()
         try:
             video, audio = media_tracks(tracks, self.playback_audio_languages)
         except (ValueError, TypeError, KeyError):
@@ -249,7 +275,9 @@ class Player(QObject):
 
     def _cancel_startup_cache(self):
         self.startup_pending = False
+        self.tracks_pending = False
         self.startup_epoch += 1
+        self.track_timer.stop()
         self.cache_timer.stop()
 
     def _check_startup_cache(self):
@@ -395,12 +423,10 @@ class Player(QObject):
                 for buffer in (engine, self.retiring_timeshift):
                     if buffer:
                         buffer.join()
-                retire = getattr(self, "retire_thread", None)
-                if retire:
-                    retire.join()
-                worker = getattr(self, "track_thread", None)
-                if worker:
-                    worker.join()
+                if self.retire_thread is not None:
+                    self.retire_thread.join()
+                if self.track_thread is not None:
+                    self.track_thread.join()
                 if self.cache_thread is not None:
                     self.cache_thread.join()
                 if core is not None:
