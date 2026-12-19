@@ -6,7 +6,7 @@ network. The AppImage includes everything needed for TV setup and playback.
 **Status: initial prerelease.** Tested by the maintainer on **Debian 14, native
 Wayland, with a Digibit Twin SAT-IP receiver**; other configurations are not yet
 qualified (see [validation](validation/README.md)). Requires **Linux x86-64**
-with **glibc 2.41 or newer** (Debian 13 baseline) and a working desktop
+with **glibc 2.36 or newer** (Debian 12 baseline) and a working desktop
 graphics/audio stack. Reception currently supports Astra 19.2°E free-to-air
 HD/SD channels in any audio language.
 Scan first, choose one or more discovered audio languages (or all languages),
@@ -272,8 +272,8 @@ bash packaging/build-appimage.sh /absolute/path/to/output
 ```
 
 See [the build guide](packaging/README.md#build) for prerequisites, options,
-troubleshooting, CI and verification. Building on an older host through Docker
-does not lower the artifact's runtime requirement of glibc 2.41 or newer.
+troubleshooting, CI and verification. Building on a different host through Docker
+does not change the artifact's runtime requirement of glibc 2.36 or newer.
 
 ## Run from a checkout
 
@@ -394,8 +394,8 @@ Debian 14/Wayland. The wider distribution/receiver matrix is not qualified,
 and the final release artifact still needs a regression check. Radio, UHD/HEVC and encrypted channels
 are excluded. OS credential-store integration is not implemented.
 macOS/Windows and non-x86-64 builds are not qualified.
-The APT repository snapshot is not pinned and byte-identical reproducibility
-is not established. The build now collects dependency source/licence assets
+Debian APT repositories are pinned to a `snapshot.debian.org` timestamp,
+though byte-identical reproducibility is not established. The build now collects dependency source/licence assets
 and verifies their integrity; the maintainer must review redistribution terms
 and source/build coverage before publishing a binary.
 

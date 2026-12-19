@@ -98,11 +98,14 @@ bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.
 ```
 
 The runtime check loads bundled dependencies. Backend checks use a temporary
-profile with discovery disabled. The combined Docker check uses clean Debian 13,
-no network, local media and no host Python/Qt/mpv/backend/FFmpeg. It exercises
-backend startup/auth/cleanup, synthetic receiver API operations, rendered
-playback/EPG and headless time shifting. It does not qualify FUSE/file-manager
-launch, physical reception or native Wayland.
+profile with discovery disabled. The combined Docker check uses clean Debian 12
+(glibc 2.36 baseline), no network, local media and no host
+Python/Qt/mpv/backend/FFmpeg. Set `RUNTIME_IMAGE` to run the same isolated
+suite against another prepared clean-runtime image (for example Ubuntu 24.04
+LTS, Debian 13 or Fedora 41). It exercises backend startup/auth/cleanup,
+synthetic receiver API operations, rendered playback/EPG and headless time
+shifting. It does not qualify FUSE/file-manager launch, physical reception,
+audible PipeWire output or native Wayland.
 
 For extracted-AppImage UI checks set `root` to the absolute `squashfs-root`
 path and use bundled Python:

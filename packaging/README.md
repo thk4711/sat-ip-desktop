@@ -4,9 +4,10 @@
 [third-party licensing](../THIRD_PARTY.md) before distributing binaries.
 
 The standalone development AppImage is built by the container pipeline below;
-the Python wheel alone is not self-contained. The provisional baseline is
-**Linux x86-64, Debian 13/glibc 2.41**. A lower baseline and wider compatibility
-matrix are not qualified. The payload includes:
+the Python wheel alone is not self-contained. The compatibility baseline is
+**Linux x86-64, Debian 12/glibc 2.36** with a pinned CPython 3.13 runtime built
+from upstream source, covering distributions with glibc 2.36 or newer (such as
+Debian 12+, Ubuntu 24.04 LTS+, Linux Mint 22+ and Fedora 37+). The payload includes:
 
 - Python, the desktop frontend and reviewed portable controller helpers.
 - PySide6/Qt Widgets/OpenGL and necessary platform plugins; no WebEngine UI.
@@ -36,7 +37,7 @@ setup must drive its API; browser administration is not a required user step.
   Check `docker info` before building. Install/start Docker according to your
   distribution's instructions; do not run the build script with sudo. Docker
   access itself grants powerful host permissions; follow your security policy.
-- Internet access to Docker Hub, Debian mirrors, PyPI and GitHub.
+- Internet access to Docker Hub, `snapshot.debian.org`, `python.org`, PyPI and GitHub.
 - Several GiB of free space for Docker images, compiled intermediates and output.
 
 No host compiler, Qt, libmpv, FFmpeg, Tvheadend or FUSE installation is required.
@@ -53,8 +54,8 @@ bash packaging/build-appimage.sh
 ```
 
 The script checks prerequisites, stages the public source allowlist, builds the
-Debian 13 container, compiles the backend, bundles its runtime and creates the
-AppImage. It can also be invoked by its absolute path from another directory.
+pinned Debian 12 container (including CPython 3.13), compiles the backend,
+bundles its runtime and creates the AppImage. It can also be invoked by its absolute path from another directory.
 
 ```sh
 bash packaging/build-appimage.sh --help
@@ -103,12 +104,32 @@ identifies staged inputs even without a commit; version labels alone do not.
 Compare the manifest against the intended source before attributing validation
 results to it. Old artifacts may not match the checkout.
 
-The Debian/Alpine container base digests, Tvheadend revision/archive hash,
-Qt/Python binding wheel hashes and upstream source hashes are pinned. Debian
-and Alpine binary versions are recorded, but repository snapshots are **not
-pinned yet**.
+The Debian/Alpine container base digests, Debian APT snapshot timestamp
+(`snapshot.debian.org`), CPython 3.13 source archive hash, Tvheadend
+revision/archive hash, Qt/Python binding wheel hashes and upstream source hashes
+are pinned. `dependency-sources.json` records the exact `debian_snapshot`
+timestamp and URIs used during the build, and `collect-sources.py` fails
+closed if APT sources are unpinned. Alpine package versions are still verified
+against pinned `aports` recipes without an Alpine repository snapshot.
 The current pipeline is repeatable development tooling, not a promise of
 byte-identical reproducible release builds.
+
+### Updating the Debian APT snapshot pin
+
+1. Pull the current `debian:12-slim` image, record its `@sha256:...` digest,
+   and read its snapshot timestamp from `/etc/apt/sources.list.d/debian.sources`
+   (a `YYYYMMDDTHHMMSSZ` timestamp served by `snapshot.debian.org`).
+2. Update the `FROM debian:12-slim@sha256:...` digest and `ARG DEBIAN_SNAPSHOT`
+   together in both `packaging/Dockerfile` and
+   `validation/Dockerfile.clean-runtime`. Keep `Acquire::Check-Valid-Until "false"`
+   configured in `/etc/apt/apt.conf.d/99snapshot` so aged snapshot `InRelease`
+   metadata remains usable after its short validity window.
+3. If updating the bundled CPython patch release, update `PYTHON_VERSION` and
+   `PYTHON_SHA256` in `packaging/Dockerfile` together with `python_version`
+   and the `Python-*.tar.xz` entry in `packaging/source-pins.json`.
+4. Rebuild with `bash packaging/build-appimage.sh`, verify `SHA256SUMS` and
+   `python3 packaging/verify-release.py dist/appimage --checkout "$PWD"`, and
+   run `bash validation/check-appimage.sh`.
 
 The AppImage launcher is built locally from pinned type-2 runtime sources,
 libfuse and squashfuse. Its musl, zlib, zstd and mimalloc static dependencies
@@ -130,14 +151,14 @@ package versions change.
   validation or replace a pinned dependency with a latest download. A deleted
   source or changed Alpine package/recipe requires a reviewed pin update.
 - **Build killed/out of memory:** retry with `BUILD_JOBS=1` and more free memory.
-- **Runtime glibc errors:** the artifact needs glibc 2.41 or newer, even if its
-  Docker build host uses an older glibc.
+- **Runtime glibc errors:** the artifact needs glibc 2.36 or newer (Debian 12
+  baseline), even if built on a newer or older host through Docker.
 
 ### Continuous integration
 
 `.github/workflows/checks.yml` builds the AppImage in a separate job on pushes
 and pull requests, verifies checksums, and checks the bundled runtime and backend
-inside Debian 13 with networking disabled. It does not upload binaries on
+inside the Debian 12 builder container with networking disabled. It does not upload binaries on
 ordinary pushes/PRs. These checks do not prove
 physical TV reception, picture/audio quality, clean-desktop dependency independence
 or Wayland support. See the artifact tests below and `validation/README.md`.
@@ -191,9 +212,13 @@ Native dependency closure is checked for every retained ELF module/plugin.
 Only the Qt Widgets/OpenGL module set and required platform/image plugins are
 retained; QML, WebEngine and designer plugins are not shipped. Packaging requires
 both X11 (`libqxcb.so`) and the pinned Qt 6.12 Wayland plugin (`libqwayland.so`);
-missing either fails the build. Host glibc and
-graphics-stack interfaces/drivers remain external. `native-inventory.json`
-inside `usr/share/satip-desktop` records copied libraries and exclusions.
+missing either fails the build. Host glibc, `libstdc++`, `libgcc_s`, core X11/XCB/Wayland client/server
+protocol libraries (`libwayland-client`, `libxcb-dri3`, `libX11`, etc.) and
+graphics-stack interfaces/drivers remain external so host Mesa/OpenGL/Wayland
+drivers on newer distributions do not clash with older bundled libraries. `collect-libraries.py` also checks every
+retained ELF inside the AppDir against the glibc 2.36 ceiling and records
+`max_glibc`, copied libraries and host exclusions in `native-inventory.json`
+inside `usr/share/satip-desktop`.
 The FFmpeg executable is included in that ELF closure. Packaged capture resolves
 it inside the AppImage and never uses a host FFmpeg fallback. Its Debian notice
 is included; its exact Debian source package and those of copied libav/codec

@@ -14,7 +14,7 @@ the draft. Other distributions, graphics stacks and receivers remain unqualified
 
 ## Requirements and installation
 
-- Linux x86-64, glibc 2.41 or newer, working desktop graphics/audio and a
+- Linux x86-64, glibc 2.36 or newer, working desktop graphics/audio and a
   network-connected SAT-IP tuner; supported Astra 19.2°E free-to-air HD/SD TV.
 - Download the AppImage and `SHA256SUMS`. Verify with `sha256sum --ignore-missing
   -c SHA256SUMS`, make the AppImage executable with `chmod +x`, then launch it.
@@ -27,8 +27,8 @@ the draft. Other distributions, graphics stacks and receivers remain unqualified
 ## Limitations
 
 This is a prerelease. Radio, UHD/HEVC, encrypted channels, macOS/Windows and
-other CPU architectures are not supported/qualified. The build uses a Debian 13
-baseline; building with Docker does not lower its glibc runtime requirement.
+other CPU architectures are not supported/qualified. The build uses a Debian 12
+baseline (glibc 2.36); building with Docker does not change its glibc runtime requirement.
 Byte-identical reproducibility and a broad desktop compatibility matrix are
 not established. See the repository README and validation guide for details.
 

@@ -16,7 +16,7 @@ MIT-only binary. There is no warranty.
 | mpv / libmpv | mpv contributors, https://mpv.io | Debian build-dependent GPL/LGPL terms; use the shipped Debian copyright notice, not an assumed LGPL-only label |
 | FFmpeg / libav and codec libraries | FFmpeg and respective library contributors, https://ffmpeg.org | Debian build-dependent GPL/LGPL and individual dependency terms |
 | Tvheadend | Tvheadend contributors, https://tvheadend.org | GPLv3; exact pinned source and the desktop discovery patch are supplied |
-| Python | Python Software Foundation and contributors, https://www.python.org | PSF and incorporated third-party licences |
+| Python 3.13 | Python Software Foundation and contributors, https://www.python.org | PSF and incorporated third-party licences; built from pinned upstream source archive |
 | ICU bundled by the Qt wheels | Unicode, Inc. and contributors, https://icu.unicode.org | Unicode licence and incorporated third-party notices |
 | Cantarell | Dave Crossland and contributors | SIL Open Font License 1.1 |
 | DejaVu Sans | Bitstream, DejaVu contributors | Bitstream Vera / DejaVu terms |
@@ -39,8 +39,10 @@ Always distribute the following **together**, from the same successful build:
 - `desktop-build-sources.tar.gz`: allowlisted application source, build scripts,
   source manifest, exact Tvheadend archive, discovery patch and runtime source.
 - `third-party-sources.tar.gz`: exact Debian source packages (`.dsc`, original
-  archives and Debian changes/patches), pinned Qt module/PySide6, python-mpv,
-  ICU and Adwaita source archives, plus a nested `runtime-build-sources.tar.gz`
+  archives and Debian changes/patches) fetched from the pinned
+  `snapshot.debian.org` timestamp recorded in `dependency-sources.json`, pinned
+  CPython 3.13, Qt module/PySide6, python-mpv, ICU and Adwaita source archives,
+  plus a nested `runtime-build-sources.tar.gz`
   containing launcher sources, matching Alpine recipes/patches, verified
   static-library source downloads and `runtime-build.json`.
 - `dependency-sources.json`, `source-manifest.json`, `BUILD-PACKAGES.txt`,

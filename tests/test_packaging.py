@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
-PRUNE = runpy.run_path(str(PACKAGING / "collect-libraries.py"))["prune_qt"]
+LIBRARIES = runpy.run_path(str(PACKAGING / "collect-libraries.py"))
+PRUNE = LIBRARIES["prune_qt"]
 APPLY = runpy.run_path(str(PACKAGING / "patch-tvheadend.py"))["apply"]
 
 
@@ -110,3 +111,50 @@ class PackagingTests(unittest.TestCase):
             appliance = target / "src/satip_desktop/core"
             self.assertEqual({path.name for path in appliance.iterdir()},
                              {name + ".py" for name in runpy.run_path(str(PACKAGING / "stage-source.py"))["SHARED"]})
+
+    def test_dockerfiles_pin_debian12_snapshot_and_matching_python_source(self):
+        import re
+        builder = (PACKAGING / "Dockerfile").read_text()
+        clean_runtime = (PACKAGING.parent / "validation/Dockerfile.clean-runtime").read_text()
+        pins = json.loads((PACKAGING / "source-pins.json").read_text())
+        for text in (builder, clean_runtime):
+            self.assertRegex(text, r"(?m)^FROM debian:12-slim@sha256:[0-9a-f]{64}$")
+            self.assertIn("http://snapshot.debian.org/archive/debian/", text)
+            self.assertIn("http://snapshot.debian.org/archive/debian-security/", text)
+            self.assertIn('Acquire::Check-Valid-Until "false";', text)
+        builder_snap = re.search(r"^ARG DEBIAN_SNAPSHOT=([0-9]{8}T[0-9]{6}Z)$", builder, re.MULTILINE)
+        runtime_snap = re.search(r"^ARG DEBIAN_SNAPSHOT=([0-9]{8}T[0-9]{6}Z)$", clean_runtime, re.MULTILINE)
+        self.assertIsNotNone(builder_snap)
+        self.assertEqual(builder_snap.group(1), runtime_snap.group(1))
+        py_ver = re.search(r"^ARG PYTHON_VERSION=([0-9.]+)$", builder, re.MULTILINE)
+        py_sha = re.search(r"^ARG PYTHON_SHA256=([0-9a-f]{64})$", builder, re.MULTILINE)
+        self.assertIsNotNone(py_ver)
+        self.assertIsNotNone(py_sha)
+        self.assertEqual(py_ver.group(1), pins["python_version"])
+        pin = next(item for item in pins["archives"] if item["name"] == f"Python-{py_ver.group(1)}.tar.xz")
+        self.assertEqual(py_sha.group(1), pin["sha256"])
+
+    def test_host_exclusions_keep_cpp_and_driver_interface_libs_external(self):
+        host = LIBRARIES["HOST"]
+        for name in ("libc.so.6", "libstdc++.so.6", "libgcc_s.so.1", "libGL.so.1", "libEGL.so.1",
+                     "libwayland-client.so.0", "libwayland-server.so.0", "libxcb.so.1",
+                     "libxcb-dri3.so.0", "libX11.so.6", "libX11-xcb.so.1", "libexpat.so.1", "libz.so.1"):
+            self.assertTrue(host.match(name), name)
+        for name in ("libmpv.so.2", "libssl.so.3", "libglib-2.0.so.0",
+                     "libwayland-egl.so.1", "libwayland-cursor.so.0", "libxcb-cursor.so.0"):
+            self.assertIsNone(host.match(name), name)
+
+    def test_glibc_ceiling_accepts_baseline_and_rejects_newer_symbols(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory)
+            elf = app / "usr/bin/sample"
+            elf.parent.mkdir(parents=True)
+            elf.write_bytes(b"\x7fELFdummy")
+            ok = subprocess.CompletedProcess([], 0, "  0x0010:   Name: GLIBC_2.34\n  0x0020:   Name: GLIBC_2.36\n", "")
+            with patch("subprocess.run", return_value=ok):
+                self.assertEqual(LIBRARIES["check_glibc_ceiling"](app), "2.36")
+            too_new = subprocess.CompletedProcess([], 0, "  0x0010:   Name: GLIBC_2.38\n", "")
+            with patch("subprocess.run", return_value=too_new):
+                with self.assertRaisesRegex(ValueError, "glibc 2.36 baseline"):
+                    LIBRARIES["check_glibc_ceiling"](app)

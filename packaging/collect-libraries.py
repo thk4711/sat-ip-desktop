@@ -9,7 +9,42 @@ import subprocess
 import sys
 
 
-HOST = re.compile(r"^(?:ld-linux|lib(?:c|m|pthread|dl|rt|resolv|util)\.so|libnss_|lib(?:GL|EGL|GLX|GLdispatch|GLES|drm|gbm))")
+MAX_GLIBC = (2, 36)
+HOST = re.compile(
+    r"^(?:ld-linux|lib(?:c|m|pthread|dl|rt|resolv|util|stdc\+\+|gcc_s|z|expat)\.so"
+    r"|libnss_|lib(?:GL|EGL|GLX|GLdispatch|GLES|drm|gbm)"
+    r"|libwayland-(?:client|server)\.so"
+    r"|libX11(?:-xcb)?\.so|libXext\.so"
+    r"|libxcb(?:-(?:dri2|dri3|glx|present|randr|shm|sync|xfixes))?\.so)"
+)
+
+
+def parse_version(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+def check_glibc_ceiling(app, ceiling=MAX_GLIBC):
+    highest = None
+    offenders = []
+    for path in sorted(app.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        output = subprocess.run(["readelf", "-V", str(path)], capture_output=True, text=True, check=True).stdout
+        versions = re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)", output)
+        if not versions:
+            continue
+        top = max(versions, key=parse_version)
+        if highest is None or parse_version(top) > parse_version(highest):
+            highest = top
+        if parse_version(top) > ceiling:
+            offenders.append(f"{path.name}: GLIBC_{top}")
+    if offenders:
+        limit = ".".join(str(part) for part in ceiling)
+        raise ValueError(f"ELF exceeds glibc {limit} baseline: " + ", ".join(offenders[:5]))
+    return highest
 
 
 def prune_qt(pyside):
@@ -89,8 +124,9 @@ def collect(app):
     for library in qt_libraries.glob("*.so*"):
         if library not in visited and library.is_file():
             library.unlink()
+    max_glibc = check_glibc_ceiling(app)
     (app / "usr/share/satip-desktop/native-inventory.json").write_text(
-        json.dumps({"bundled": records, "host": sorted(excluded)}, indent=2) + "\n")
+        json.dumps({"max_glibc": max_glibc, "bundled": records, "host": sorted(excluded)}, indent=2) + "\n")
     # python-mpv's find_library needs an unversioned development-style lookup.
     (destination / "libmpv.so").symlink_to("libmpv.so.2")
 

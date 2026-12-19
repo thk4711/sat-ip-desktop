@@ -8,12 +8,15 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 image=$(realpath -- "$1")
 demo=$(realpath -- "$2")
-docker build -t satip-desktop-clean-runtime:debian13 \
-    -f "$root/validation/Dockerfile.clean-runtime" "$root/validation"
+runtime_image=${RUNTIME_IMAGE:-satip-desktop-clean-runtime:debian12}
+if [[ -z ${RUNTIME_IMAGE:-} ]]; then
+    docker build -t "$runtime_image" \
+        -f "$root/validation/Dockerfile.clean-runtime" "$root/validation"
+fi
 docker run --rm --network=none --shm-size=256m \
     -v "$image:/artifact/image.AppImage:ro" -v "$demo:/fixture/demo.ts:ro" \
     -v "$root/validation:/tests:ro" \
-    satip-desktop-clean-runtime:debian13 bash -eu -c '
+    "$runtime_image" bash -eu -c '
         test ! -e /usr/bin/python3
         test ! -e /usr/lib/x86_64-linux-gnu/libmpv.so.2
         test ! -e /usr/bin/tvheadend
@@ -30,6 +33,7 @@ docker run --rm --network=none --shm-size=256m \
         export QT_QPA_FONTDIR=$root/usr/share/fonts
         export FONTCONFIG_FILE=$root/usr/share/fonts/fonts.conf FONTCONFIG_PATH=$root/usr/share/fonts
         $root/AppRun --check-runtime
+        $root/usr/bin/python3.13 -c "import ctypes, os, sys; [ctypes.CDLL(n, mode=os.RTLD_NOW) for n in sys.argv[1:]]" libEGL_mesa.so.0 libGLX_mesa.so.0
         $root/AppRun --check-backend
         $root/usr/bin/python3.13 /tests/check_receiver_api.py
         xvfb-run -a -s "-screen 0 1280x720x24" \
