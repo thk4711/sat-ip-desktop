@@ -124,3 +124,11 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn("runtime-build.json", script)
         self.assertNotIn("/releases/assets/", script)
         self.assertNotIn("/releases/download/continuous/", script)
+
+    def test_container_build_cleans_temporary_appdir_and_squashfs_on_exit(self):
+        script_path = PACKAGING / "build-in-container.sh"
+        syntax = subprocess.run(["/bin/bash", "-n", str(script_path)], text=True, capture_output=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        script = script_path.read_text()
+        self.assertIn("trap cleanup EXIT", script)
+        self.assertIn('rm -rf -- "$app" "$app.squashfs"', script)

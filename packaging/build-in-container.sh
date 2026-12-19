@@ -3,6 +3,10 @@ set -euo pipefail
 umask 0022
 export SOURCE_DATE_EPOCH=1795737600
 app=$(mktemp -d /build/AppDir-XXXXXX)
+cleanup() {
+    [[ -n ${app:-} ]] && rm -rf -- "$app" "$app.squashfs"
+}
+trap cleanup EXIT
 chmod 0755 "$app"
 mkdir -p "$app/usr/bin" "$app/usr/lib/python3.13/site-packages" "$app/usr/share/satip-desktop" /output
 curl -fL --retry 3 https://codeload.github.com/tvheadend/tvheadend/tar.gz/37453bc3fe5f9e10f3428ebb1abdc613f8b07186 -o tvheadend.tar.gz
