@@ -41,9 +41,25 @@ setup must drive its API; browser administration is not a required user step.
 - Several GiB of free space for Docker images, compiled intermediates and output.
 
 No host compiler, Qt, libmpv, FFmpeg, Tvheadend or FUSE installation is required.
-All compiler/system-package installation occurs inside Docker. ARM, macOS and
-Windows build hosts are not supported by this script. The first build downloads
-dependencies and compiles Tvheadend; later builds reuse Docker layers and cache.
+All compiler/system-package installation occurs inside Docker. Both Linux x86-64
+(`Dockerfile`, Debian 12 / glibc 2.36 baseline) and Linux ARM64 (`Dockerfile.aarch64`,
+Debian 13 / glibc 2.41 baseline matching Qt 6.12 `manylinux_2_39_aarch64` wheels)
+are supported; macOS and Windows build hosts are not supported. Set
+`ALLOW_CROSS_BUILD=1` with `--arch aarch64` to cross-build via Docker emulation.
+Every AppImage build also generates a verified `.AppImage.zsync` delta metadata
+file with `zsyncmake`. The first build downloads dependencies and compiles
+Tvheadend; later builds reuse Docker layers and cache.
+
+### Flatpak packaging
+
+Flatpak manifests and AppStream metadata live under `packaging/flatpak/`
+(`io.github.satip_desktop.SatipDesktop.yml`, `.metainfo.xml` and `.desktop`).
+With `flatpak`, `flatpak-builder` and `org.freedesktop.Platform//25.08`
+installed, build a local repository and single-file bundle from staged sources:
+
+```sh
+bash packaging/build-flatpak.sh
+```
 
 ### One-command build
 
@@ -215,9 +231,13 @@ both X11 (`libqxcb.so`) and the pinned Qt 6.12 Wayland plugin (`libqwayland.so`)
 missing either fails the build. Host glibc, `libstdc++`, `libgcc_s`, core X11/XCB/Wayland client/server
 protocol libraries (`libwayland-client`, `libxcb-dri3`, `libX11`, etc.) and
 graphics-stack interfaces/drivers remain external so host Mesa/OpenGL/Wayland
-drivers on newer distributions do not clash with older bundled libraries. `collect-libraries.py` also checks every
+drivers on newer distributions do not clash with older bundled libraries.
+Hardware-decoding loader libraries (`libva*`, `libvdpau`, `libvulkan`) are placed
+under `usr/lib/fallback/<soname>/` so `AppRun` prefers the host's matching 64-bit
+loaders for VA-API/VDPAU/Vulkan drivers while falling back to the bundled copies on
+minimal systems that lack them. `collect-libraries.py` also checks every
 retained ELF inside the AppDir against the glibc 2.36 ceiling and records
-`max_glibc`, copied libraries and host exclusions in `native-inventory.json`
+`max_glibc`, copied libraries, fallback libraries and host exclusions in `native-inventory.json`
 inside `usr/share/satip-desktop`.
 The FFmpeg executable is included in that ELF closure. Packaged capture resolves
 it inside the AppImage and never uses a host FFmpeg fallback. Its Debian notice

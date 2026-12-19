@@ -16,9 +16,11 @@ bind to loopback ports 19981/19982. Port/profile conflicts are refused without
 stopping unrelated processes. `backend_guardian.py` releases only the owned
 child when its parent pipe closes. There is no external-backend fallback.
 
-`receiver.py` handles tuner selection, Astra multiplex preparation, scanning and
-ordered favourites through the internal API. Scan recovery uses a rollback
-journal; cancellation waits for the current bounded request. Existing channel
+`receiver.py` and `core/satellites.py` handle tuner selection, multi-satellite
+DVB-S/S2 multiplex preparation across DiSEqC inputs 1–4, targeted `idnode/load`
+scanning (Full, Quick and opt-in multi-frontend parallel modes) and ordered
+favourites through the internal API. Scan recovery uses a single- or multi-node
+rollback journal; cancellation waits for the current bounded request. Existing channel
 mappings are not deleted. Failed preparation can leave the app-owned frontend
 disabled until setup is retried. There is no general reservation against other
 clients using the physical tuner.
@@ -30,40 +32,59 @@ This reads metadata, not TV streams. Other networks/endpoints need an explicit U
 
 ## Player and interface
 
-`player.py` owns playback state, channel generations, audio selection, a
-15-second tune deadline and asynchronous libmpv commands. Stale results are
-ignored after channel changes. Live startup waits for approximately one second
-of selected-stream buffering; at most one native cache read runs off the GUI
-thread. `video.py` uses the libmpv OpenGL render API rather than an X11 window ID.
-Rendering/context destruction occur on the GUI thread, followed by asynchronous
-player termination. Software decoding, stereo and deinterlacing are defaults.
+`player.py` owns playback state, channel generations, audio/subtitle track
+discovery and live switching, playback telemetry, a 15-second tune deadline and
+asynchronous libmpv commands. Stale results are ignored after channel changes.
+Live startup waits for approximately one second of selected-stream buffering;
+at most one native cache read runs off the GUI thread. `video.py` uses the
+libmpv OpenGL render API rather than an X11 window ID, falling back
+automatically to software decoding if opt-in `auto-safe` hardware decoding fails
+to initialize. Rendering/context destruction occur on the GUI thread, followed
+by asynchronous player termination. Software decoding, stereo and deinterlacing
+are defaults.
 
-`gui.py` contains viewing controls, searchable favourites, status/error states,
-programme presentation and window-state persistence. `receiver_gui.py` shares
-a page shell between gated first-run setup and Preferences. Backend operations
-run outside the GUI thread. Disruptive operations require confirmation; local
-preference saves do not stop live/paused playback. Favourite saves preserve the
-current channel when possible. `widgets.py` supplies rows, drag feedback, the
-seek bar and bundled symbolic icons; `appearance.py` supplies light/dark styling.
+`gui.py` contains viewing controls, searchable favourites, numeric zapping,
+last-channel switching, programme presentation and window-state persistence,
+with secondary dialogs, popovers, stream/signal info overlay, status page and
+fader helpers in `dialogs.py` and the modeless multi-channel TV Guide window
+in `guide_dialog.py`. `receiver_gui.py` shares a page shell between gated
+first-run setup and Preferences, with reusable preference groups and
+independent local pages (Languages, Playback, Time shifting) in
+`preferences_pages.py` and credential-free JSON backup/restore in `backup.py`.
+Backend operations run outside the GUI thread. Disruptive operations require
+confirmation; local preference saves do not stop live/paused playback.
+Favourite saves preserve the current channel when possible. `widgets.py`
+supplies rows, drag feedback, the seek bar and bundled symbolic icons;
+`appearance.py` supplies light/dark styling. `i18n.py` loads bundled Qt
+`.qm` catalogs (English and German, managed via `scripts/translations.py`)
+alongside Qt's `qtbase` translations, respecting `SATIP_DESKTOP_LANGUAGE`,
+`--language`, `Preferences.ui_language` and the desktop locale. `updates.py`
+provides strictly on-demand, HTTPS-only release checks with `.zsync` delta
+discovery (never called automatically on startup).
 
-`desktop_services.py` provides best-effort MPRIS and screen inhibition. ScreenSaver
-D-Bus requests are asynchronous with timeout/backoff and are released on pause,
-error and exit. Portal Inhibit is not used. MPRIS supplies media actions, metadata,
-volume and fullscreen, but not seeking. Offscreen sessions disable services.
+`desktop_services.py` provides best-effort MPRIS and screen inhibition.
+Inhibition prefers `org.freedesktop.portal.Inhibit` with automatic fallback to
+`org.freedesktop.ScreenSaver`; requests are asynchronous with timeout/backoff
+and are released on pause, error and exit. MPRIS supplies media actions,
+metadata, volume, fullscreen, and time-shift position/seeking when local time
+shifting is active. Offscreen sessions disable services.
 
 ## Programme data and history
 
-`epg.py` shares a persistent cache between the programme line, Now/Next popover
-and channel panel. Queries are asynchronous/read-only and do not tune extra
-channels. Limits are 4 MiB, 500 channels and eight events per channel. Invalid
-or expired data is ignored; valid schedules survive temporary backend failures.
+`epg.py` shares a persistent cache between the TV Guide, programme line,
+Now/Next popover and channel panel. Queries are asynchronous/read-only and do
+not tune extra channels. Limits are 8 MiB, 500 channels and 96 events per
+channel across a 48-hour horizon, retaining sanitized subtitles, descriptions and
+DVB genre codes. Invalid or expired data is ignored; valid schedules survive
+temporary backend failures.
 Cache write failure does not stop playback. Unvisited channels may lack EPG.
 Buffered viewing displays live programme information, not buffered-picture EPG.
 
 `timeshift.py` adapts capture/playback policy to libmpv on one async worker loop.
 `timeshift_storage.py` supplies private disk history and verified tmpfs storage;
 `timeshift_worker.py` starts workers through exec, not fork in the Qt process.
-`core/rolling.py` provides stream-copy capture, retention and continuous readers.
+`core/ts_utils.py`, `core/capture.py` and `core/rolling.py` provide TS/PTS
+utilities, stream-copy capture, retention and continuous loopback readers.
 
 Live viewing uses a roughly 20-second, 64 MiB RAM prebuffer. Disk capture begins
 only on Pause and continues after Resume until LIVE. History defaults to 4 GiB
@@ -72,8 +93,8 @@ channel changes, approved disruptive setup and shutdown discard history. Unknown
 files are preserved. Storage/capture failures fall back to live with a notice,
 without repeated timed retuning. History is not permanent recording.
 Linux prebuffer storage requires writable tmpfs with at least 128 MiB free and
-has no disk fallback. Shared policy retains default USB paths, but desktop
-playback always injects its local storage adapter. Native capture checks are
+has no disk fallback. Time-shift policy uses the injected desktop local storage adapter with no
+external mount defaults. Native capture checks are
 Linux-specific.
 
 ## Data and security boundaries
@@ -97,8 +118,9 @@ normal reception uses only the owned loopback backend. Logs may contain requests
 
 ## Support and build limits
 
-Support is Astra free-to-air HD/SD H.264/MPEG-2 television with supported normal
-audio in selectable languages; radio, encrypted services and UHD/HEVC are excluded.
+Support is free-to-air DVB-S/S2 HD/SD H.264/MPEG-2 television across the bundled
+satellite tables with selectable languages, optional surround/accessibility audio
+and DVB/teletext subtitles; radio, encrypted services and UHD/HEVC are excluded.
 The maintainer reports successful AppImage acceptance on Debian 14/Wayland with
 a Digibit Twin receiver. Wider distributions and other receivers, macOS/Windows
 and other architectures are not qualified; retest the final release artifact.

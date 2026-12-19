@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install -e . build ruff
+      - run: python -m pip install -e . build ruff mypy
       - name: Source checks (no tuner required)
         run: bash scripts/check.sh
       - name: Install native playback dependencies
@@ -21,20 +21,34 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x720x24' env QT_QPA_PLATFORM=xcb \
             python validation/smoke_playback.py "$RUNNER_TEMP/desktop-demo.ts"
   appimage:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            out: dist/appimage
+            builder: satip-desktop-builder:debian12
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            out: dist/appimage-aarch64
+            builder: satip-desktop-builder:debian13-aarch64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Build standalone AppImage
-        run: bash packaging/build-appimage.sh
-      - name: Verify artifact checksums
-        working-directory: dist/appimage
-        run: sha256sum -c SHA256SUMS
+      - name: Build standalone AppImage (${{ matrix.arch }})
+        run: bash packaging/build-appimage.sh --arch "${{ matrix.arch }}" "${{ matrix.out }}"
+      - name: Verify artifact checksums and .zsync metadata
+        working-directory: ${{ matrix.out }}
+        run: |
+          sha256sum -c SHA256SUMS
+          test -f "$(python3 "$GITHUB_WORKSPACE/packaging/version.py" --zsync --arch "${{ matrix.arch }}")"
       - name: Check bundled runtime and backend (no tuner)
         run: |
           docker run --rm --network=none \
-            -v "$PWD/dist/appimage:/artifact:ro" \
-            satip-desktop-builder:debian12 bash -eu -c '
+            -v "$PWD/${{ matrix.out }}:/artifact:ro" \
+            "${{ matrix.builder }}" bash -eu -c '
               export XDG_CONFIG_HOME=/tmp/config XDG_DATA_HOME=/tmp/data XDG_CACHE_HOME=/tmp/cache
               image=$(find /artifact -maxdepth 1 -name "*.AppImage" -print -quit)
               "$image" --appimage-extract-and-run --check-runtime

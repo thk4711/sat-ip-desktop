@@ -7,8 +7,9 @@ network. The AppImage includes everything needed for TV setup and playback.
 Wayland, with a Digibit Twin SAT-IP receiver**; other configurations are not yet
 qualified (see [validation](validation/README.md)). Requires **Linux x86-64**
 with **glibc 2.36 or newer** (Debian 12 baseline) and a working desktop
-graphics/audio stack. Reception currently supports Astra 19.2°E free-to-air
-HD/SD channels in any audio language.
+graphics/audio stack. Reception supports free-to-air DVB-S/S2 HD/SD channels
+across the bundled satellite scan tables (defaulting to Astra 19.2°E, with
+per-DiSEqC-input satellite selection) in any audio language.
 Scan first, choose one or more discovered audio languages (or all languages),
 then arrange your favourites.
 
@@ -80,11 +81,14 @@ custom `$XDG_DATA_HOME`). Preferences and channel data are unaffected.
 continuing; Back keeps your draft choices.
 
 1. **Tuner:** choose **Search** to find SAT-IP receivers on your network, then
-   select the satellite tuner and input (usually 1). When several receivers
-   are found, select one and connect. **Manual connection** accepts a full
-   device-description address, such as
+   select the satellite tuner, DiSEqC input (1–4) and satellite orbital position
+   (defaulting to Astra 19.2°E; each input remembers its own satellite). When
+   several receivers are found, select one and connect. **Manual connection**
+   accepts a full device-description address, such as
    `http://192.168.1.20:38400/description.xml`.
-2. **Search channels:** choose **Search**. The progress bar, live channel
+2. **Search channels:** choose **Full search** or **Quick search** (major
+   frequencies), optionally enable **Use additional tuners** on multi-tuner
+   SAT-IP receivers, and choose **Search**. The progress bar, live channel
    count and channel names show the search advancing. **Stop Search** keeps
    partial results, but setup requires a completed search before continuing.
 3. **Languages:** choose one or more audio languages, or **All languages**.
@@ -97,12 +101,19 @@ continuing; Back keeps your draft choices.
    the animated **Drop here** gap; Escape cancels the move. **Continue** saves
    your lineup and starts TV. Closing asks before discarding unsaved choices.
 
-The selected tuner, satellite input, audio languages and favourite order are remembered across
-restarts. Reopening **Preferences** from the main menu opens your saved favourites when
-available. Its pages are **Tuner**, **Channels**, **Languages** and **Time shifting**.
+The selected tuner, per-input satellites, audio languages, playback options and
+favourite order are remembered across restarts. Reopening **Preferences** from
+the main menu opens your saved favourites when available. Its pages are
+**Tuner**, **Channels**, **Languages**, **Playback**, **Time shifting** and
+**Logos**.
+Use **Export…** and **Import…** on **Channels** to back up or restore your
+favourites and portable settings as credential-free JSON.
 The main action stays at the bottom right. **Search** discovers tuners;
 **Save and Close** applies favourites and closes Preferences. **Save** on
-Languages or Time shifting applies that page without closing Preferences.
+Languages, Playback or Time shifting applies that page without closing
+Preferences. **Playback** offers optional hardware video decoding
+(`auto-safe` with automatic software fallback), surround sound (5.1) preference
+and accessibility audio track inclusion.
 Local history settings do not require another channel search.
 Searching again keeps existing favourites and adds new discoveries to available
 channels. Your viewing list changes only when you choose **Save**.
@@ -132,7 +143,8 @@ Choose saved channels from the searchable side panel (**F9**, or **Ctrl+F** to
 search). Each row shows the viewing number, channel and current programme.
 Long names are shortened without changing your selection.
 
-The bottom bar has **Pause/Resume**, **Back/Forward 30 seconds**, **Mute/Unmute**,
+The bottom bar has **Pause/Resume**, **Back/Forward 30 seconds**, **Tracks**
+(on-the-fly audio track and DVB/teletext subtitle switching), **Mute/Unmute**,
 a volume slider, **Fullscreen** and the main menu. Time shifting adds a seek
 bar, a behind-live label and the **LIVE** button. Below 640 px the volume slider
 is hidden. Fullscreen floats the same controls over the video; mouse movement
@@ -214,25 +226,41 @@ SAT-IP picture/sound or a qualified public release.
 
 ### Programme information and appearance
 
-Received EPG schedules are saved in the private desktop backend data folder
-as **epg-cache.json** and restored after an app restart. The Now/Next popover, side panel
-and programme line all share that cache. Valid cached information remains
-visible through temporary backend failures; expired programmes are not shown
-as current. Metadata refreshes in the background without tuning extra channels.
-Unvisited channels may have no EPG until broadcast data is received.
+Received EPG schedules (up to 48 hours per favourite, including programme
+subtitles, descriptions and DVB genres) are saved in the private desktop backend
+data folder as **epg-cache.json** and restored after an app restart. The TV
+Guide, Now/Next popover, side panel and programme line all share that cache.
+Valid cached information remains visible through temporary backend failures;
+expired programmes are not shown as current. Metadata refreshes in the
+background without tuning extra channels. Unvisited channels may have no EPG
+until broadcast data is received.
 
-Click the programme line for a Now/Next popover.
+Click the programme line for a Now/Next popover with a short synopsis, or press
+**G** (or click the **TV Guide** button in the control bar or main menu) to open
+the multi-channel **TV Guide** window with horizontal Now/Next/Later timelines,
+full programme descriptions, genre filtering, programme search and one-click
+tuning. Optional TV station logos for the sidebar channel list and TV Guide can
+be downloaded on demand from **Preferences → Logos** (stored in
+`$XDG_CACHE_HOME/satip-desktop/logos`, with light and dark theme variants and
+no automatic background downloads).
 
 The application follows the desktop's light/dark preference, including changes
-while running, and uses the desktop font settings when available. Window size,
-maximized state and sidebar visibility are remembered; position is restored only
-on X11, not Wayland. Tab reveals and focuses fullscreen controls.
+while running, and uses the desktop font settings when available. The interface
+ships with English and German translations (`Preferences → Languages → Interface language`,
+`--language en|de|system`, or `SATIP_DESKTOP_LANGUAGE`), defaulting to your desktop
+locale. Window size, maximized state and sidebar visibility are remembered;
+position is restored only on X11, not Wayland. Tab reveals and focuses
+fullscreen controls. An on-demand **Check for Updates** button in **About SAT-IP Desktop**
+(or `--check-updates`) checks the configured HTTPS release feed and reports
+`.zsync` delta update URLs when available; no automatic background checks run.
 
 On a supported session bus, best-effort MPRIS supplies desktop media controls,
-channel/programme metadata, volume and fullscreen. The app requests screen-blank
-inhibition through the ScreenSaver D-Bus service while playing, and releases it
-on pause, error and exit. If that service is unavailable, TV continues without
-inhibition. Services are disabled in offscreen tests.
+channel/programme metadata, volume, fullscreen and time-shift seeking while local
+time shifting is active. The app requests screen-blank inhibition through the
+XDG Desktop Portal (`org.freedesktop.portal.Inhibit`), falling back to the
+ScreenSaver D-Bus service while playing, and releases it on pause, error and
+exit. If neither service is available, TV continues without inhibition. Services
+are disabled in offscreen tests.
 
 ### If your tuner is unavailable
 
@@ -264,8 +292,16 @@ bash packaging/build-appimage.sh
 ```
 
 Docker supplies the compiler and TV backend; no host installation of them is
-needed. Output is `dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`. To
-preserve earlier builds, supply a separate output directory:
+needed. Output is `dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`
+alongside its `.AppImage.zsync` delta file. For Linux ARM64 (`aarch64`) AppImages
+or Flatpak bundles:
+
+```sh
+bash packaging/build-appimage.sh --arch aarch64
+bash packaging/build-flatpak.sh
+```
+
+To preserve earlier builds, supply a separate output directory:
 
 ```sh
 bash packaging/build-appimage.sh /absolute/path/to/output
@@ -273,7 +309,7 @@ bash packaging/build-appimage.sh /absolute/path/to/output
 
 See [the build guide](packaging/README.md#build) for prerequisites, options,
 troubleshooting, CI and verification. Building on a different host through Docker
-does not change the artifact's runtime requirement of glibc 2.36 or newer.
+does not change the artifact's runtime requirement (glibc 2.36+ on x86-64, glibc 2.41+ on ARM64).
 
 ## Run from a checkout
 
@@ -349,11 +385,15 @@ Click the video area to give it keyboard focus.
 | Left / Right | Adjust volume by 5 percentage points |
 | M | Toggle mute |
 | Up / Down | Previous/next saved channel (bundled receiver) |
+| 0–9 (Enter / Esc) | Jump directly to a favourite channel number |
+| Backspace / L | Switch back to the previously watched channel |
 | Space / Pause / multimedia Play/Pause | Pause/resume time shifting |
 | Page Up / Page Down | Back/forward 30 seconds in retained history |
 | Home | Return to live and discard history |
 | F9 | Show or hide the channel side panel |
-| Ctrl+F | Search channels |
+| G | Show or hide the TV Guide |
+| I | Toggle the stream and tuner signal info overlay |
+| Ctrl+F | Search channels (or programmes in the TV Guide) |
 | Ctrl+, | Open Preferences |
 | Ctrl+? | Show keyboard shortcuts |
 | Ctrl+Q / Ctrl+W | Quit |

@@ -24,6 +24,12 @@ MIT-only binary. There is no warranty.
 | AppImage type-2 runtime | AppImage contributors | MIT runtime, with statically linked libfuse, squashfuse, musl, zlib, zstd and mimalloc under their respective terms; all collected source notices apply |
 | Other copied native libraries | Respective contributors | Exact Debian copyright files and sources are collected from the native inventory |
 
+Optional TV station logos are **not** bundled in the repository or AppImage.
+When a user explicitly triggers **Preferences → Logos → Download logos**, the
+app downloads logo packs on demand from `https://github.com/picons/picons`
+into the user's cache folder; broadcaster logos remain the property of their
+respective rights holders.
+
 Full GPL/LGPL texts for source-checkout users are in [licenses](licenses/README.md).
 For the AppImage, the authoritative per-component notices are inside
 `usr/share/licenses/` and in the release asset `LICENSES.tar.gz`. Debian notices

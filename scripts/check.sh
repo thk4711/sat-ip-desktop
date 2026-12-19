@@ -5,5 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 python=${PYTHON:-python3}
 QT_QPA_PLATFORM=offscreen "$python" -m unittest discover -s tests -v
-"$python" -m ruff check src tests packaging validation
+"$python" scripts/translations.py check
+"$python" -m ruff check src tests packaging validation scripts/translations.py
+"$python" -m mypy
 "$python" -m build .

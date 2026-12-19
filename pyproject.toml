@@ -22,7 +22,31 @@ where = ["src"]
 version = {attr = "satip_desktop.__version__"}
 
 [tool.setuptools.package-data]
-satip_desktop = ["assets/*.svg", "assets/icons/*.svg", "assets/icons/COPYING", "assets/icons/LICENSES/*.txt"]
+satip_desktop = [
+    "assets/*.svg",
+    "assets/icons/*.svg",
+    "assets/icons/COPYING",
+    "assets/icons/LICENSES/*.txt",
+    "translations/*.qm",
+]
 
 [tool.ruff.lint]
-select = ["E9", "F"]
+select = ["E9", "F", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.13"
+files = [
+    "src/satip_desktop/backup.py",
+    "src/satip_desktop/config.py",
+    "src/satip_desktop/i18n.py",
+    "src/satip_desktop/updates.py",
+    "src/satip_desktop/logos.py",
+    "src/satip_desktop/receiver.py",
+    "src/satip_desktop/epg.py",
+    "src/satip_desktop/core",
+]
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+ignore_missing_imports = true
