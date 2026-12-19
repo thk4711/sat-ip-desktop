@@ -10,8 +10,11 @@ from .stream import TVStream
 
 
 class Player(QObject):
+    RECOVERY_DELAYS = (1000, 2000, 4000)
+
     ready = Signal()
     error = Signal(str)
+    reconnecting = Signal(int, int)
     state_changed = Signal(str)
     closed = Signal()
     _event = Signal(str, int)
@@ -36,6 +39,11 @@ class Player(QObject):
         self.closing = False
         self.failure = None
         self.finite_stream = False
+        self.had_playback = False
+        self.recovery_attempt = 0
+        self._recovery_target = None
+        self._recovery_message = None
+        self._pending_recovery = False
         self.timeshift_enabled = True
         self.timeshift_gib = 4
         self.audio_languages = ["deu"]
@@ -76,6 +84,9 @@ class Player(QObject):
         self.stop_deadline.setSingleShot(True)
         self.stop_deadline.setInterval(8000)
         self.stop_deadline.timeout.connect(self.stop_failed)
+        self.recovery_timer = QTimer(self)
+        self.recovery_timer.setSingleShot(True)
+        self.recovery_timer.timeout.connect(self._retry_playback)
 
     def initialize(self):
         from .resources import import_mpv
@@ -127,8 +138,78 @@ class Player(QObject):
         self.core.register_stream_protocol("satiptv", open_stream)
 
     def set_state(self, state):
+        if state == "playing":
+            self.had_playback = True
+            self.recovery_attempt = 0
+            self._recovery_target = None
+            self._recovery_message = None
+            self._pending_recovery = False
+            self.recovery_timer.stop()
         self.state = state
         self.state_changed.emit(state)
+
+    def recovering(self):
+        return (self.state == "reconnecting" or self._pending_recovery
+                or (self.state == "loading" and self.recovery_attempt > 0))
+
+    def _clear_recovery(self):
+        self.recovery_timer.stop()
+        self.had_playback = False
+        self.recovery_attempt = 0
+        self._recovery_target = None
+        self._recovery_message = None
+        self._pending_recovery = False
+
+    def _can_recover(self):
+        return (not self.closing and not self.finite_stream
+                and self.core is not None and self.had_playback
+                and self.connection is not None
+                and self.recovery_attempt < len(self.RECOVERY_DELAYS))
+
+    def _schedule_recovery(self, target, message):
+        self._pending_recovery = False
+        self._recovery_target = target
+        self._recovery_message = message
+        self.recovery_attempt += 1
+        delay = self.RECOVERY_DELAYS[self.recovery_attempt - 1]
+        self.set_state("reconnecting")
+        self.reconnecting.emit(self.recovery_attempt, len(self.RECOVERY_DELAYS))
+        self.recovery_timer.start(delay)
+
+    def _retry_playback(self):
+        if self.closing or self.state != "reconnecting" or self._recovery_target is None:
+            return
+        connection, password = self._recovery_target
+        self._recovery_target = None
+        self._start_playback(connection, password)
+
+    def cancel_recovery(self, *, to_error=False):
+        if not self.recovering():
+            self._clear_recovery()
+            return
+        message = self._recovery_message or "Playback stopped. Check the tuner and network connection, then try again."
+        if self.state == "reconnecting":
+            self._clear_recovery()
+            self.generation += 1
+            if to_error:
+                self.failure = message
+                self.set_state("error")
+                self.error.emit(message)
+            else:
+                self.failure = None
+                self.set_state("idle")
+        elif self.state == "stopping":
+            self._clear_recovery()
+            if to_error:
+                self.failure = message
+                self.error.emit(message)
+            else:
+                self.failure = None
+        elif self.state == "loading":
+            if to_error:
+                self.fail(message, recoverable=False)
+            else:
+                self.stop()
 
     def commands(self, commands, success=None):
         if self.core is None or self.closing:
@@ -156,7 +237,14 @@ class Player(QObject):
         advance()
 
     def play(self, connection, password):
-        if self.core is None or self.state not in ("idle", "error") or self.closing:
+        if self.core is None or self.state not in ("idle", "error", "reconnecting") or self.closing:
+            return
+        connection.validate()
+        self._clear_recovery()
+        self._start_playback(connection, password)
+
+    def _start_playback(self, connection, password):
+        if self.core is None or self.state not in ("idle", "error", "reconnecting") or self.closing:
             return
         connection.validate()
         self.playback_audio_languages = list(self.audio_languages)
@@ -215,19 +303,28 @@ class Player(QObject):
         elif event == "ended":
             if self.state == "stopping" and self.retiring_timeshift is not None:
                 return  # Capture cleanup, not an old reader event, completes Stop.
+            if self.state in ("idle", "error", "reconnecting"):
+                return
             if self.timeshift_engine and self.state in ("loading", "playing"):
                 if reason not in (2, 3):
                     self.timeshift_engine.request("recover")
                 return
             self.timeout.stop()
+            target = (self.connection, self.password)
             self.password = ""
             self._cancel_startup_cache()
             self.session = None
             if self.state == "stopping" or reason in (2, 3) or (self.finite_stream and reason == 0):
                 self.stopped()
             else:
-                self.set_state("error")
-                self.error.emit("Playback stopped. Check the tuner and network connection, then try again.")
+                message = "Playback stopped. Check the tuner and network connection, then try again."
+                if self._can_recover():
+                    self.generation += 1  # Discard trailing errors from the ended stream.
+                    self._schedule_recovery(target, message)
+                else:
+                    self._clear_recovery()
+                    self.set_state("error")
+                    self.error.emit(message)
 
     def _read_tracks(self):
         if not self.tracks_pending or self.state != "loading" or self.closing or self.startup_pending:
@@ -260,7 +357,7 @@ class Player(QObject):
         try:
             video, audio = media_tracks(tracks, self.playback_audio_languages)
         except (ValueError, TypeError, KeyError):
-            self.fail("Channel needs H.264/MPEG-2 video and supported normal audio")
+            self.fail("Channel needs H.264/MPEG-2 video and supported normal audio", recoverable=False)
             return
         commands = [("set_property", "vid", video), ("set_property", "aid", audio)]
         if self.finite_stream:
@@ -327,28 +424,51 @@ class Player(QObject):
             self.commands([("stop",)], success="stopped")
         elif result == "stopped" and self.state == "stopping":
             self.stopped()
-        elif result in ("command-error", "stream-error") and self.state not in ("idle", "stopping", "error"):
+        elif result in ("command-error", "stream-error") and self.state not in ("idle", "stopping", "error", "reconnecting"):
             self.fail("Player or stream failed; check backend access and tuner availability")
         elif result == "command-error" and self.state == "stopping":
             self.stop_failed()
 
-    def fail(self, message):
+    def fail(self, message, *, recoverable=True):
+        if recoverable and self._can_recover():
+            target = (self.connection, self.password)
+            self._pending_recovery = True
+            self._recovery_target = target
+            self._recovery_message = message
+            self._stop_stream(preserve_recovery=True)
+            if self.state != "stopping" and not self.closing:
+                self._schedule_recovery(target, message)
+            return
+        self._clear_recovery()
         self.stop()
         self.failure = message
         self.error.emit(message)
 
     def stopped(self):
         self.stop_deadline.stop()
+        if self._pending_recovery and not self.closing and self._recovery_target is not None:
+            self._schedule_recovery(self._recovery_target, self._recovery_message)
+            return
         self.set_state("error" if self.failure else "idle")
         if self.failure:
             self.error.emit(self.failure)
 
     def stop_failed(self):
         self.stop_deadline.stop()
+        self._clear_recovery()
         self.set_state("broken")
         self.error.emit("Player could not stop safely; restart the desktop application")
 
     def stop(self):
+        self._clear_recovery()
+        if self.state == "reconnecting":
+            self.failure = None
+            self.generation += 1
+            self.set_state("idle")
+            return
+        self._stop_stream()
+
+    def _stop_stream(self, *, preserve_recovery=False):
         self._cancel_startup_cache()
         if self.state == "stopping":
             return
@@ -359,6 +479,8 @@ class Player(QObject):
         self.password = ""
         self.session = None
         self.generation += 1  # Discard replies from the cancelled load.
+        if not preserve_recovery:
+            self._clear_recovery()
         if self.core is not None and not self.closing:
             self.set_state("stopping")
             engine, self.timeshift_engine = self.timeshift_engine, None
@@ -408,6 +530,7 @@ class Player(QObject):
         if self.closing:
             return
         self.closing = True
+        self._clear_recovery()
         self._cancel_startup_cache()
         self.generation += 1
         self.timeout.stop()

@@ -119,8 +119,10 @@ favourite; otherwise the first favourite is selected.
 
 TV starts automatically on your last selected favourite once the tuner is ready.
 On first launch, complete TV setup and save favourites to start watching.
-There are no separate Watch/Stop controls. If playback fails, a contextual
-**Retry playback** button appears; it is hidden during normal viewing.
+There are no separate Watch/Stop controls. If live playback drops unexpectedly,
+the app automatically retries up to three times with bounded backoff before
+showing the contextual **Retry playback** button; switching channels, opening
+Preferences or closing cancels reconnection immediately.
 
 Live TV startup waits for approximately one second of buffered media after
 selecting audio. This adds a small startup delay to reduce interruptions just
@@ -390,8 +392,8 @@ Qt/libmpv playback. No Raspberry Pi checkout or appliance packages are required.
 The maintainer reports successful AppImage testing with a Digibit Twin on
 Debian 14/Wayland. The wider distribution/receiver matrix is not qualified,
 and the final release artifact still needs a regression check. Radio, UHD/HEVC and encrypted channels
-are excluded. Automatic playback retries and OS credential-store integration
-are not implemented. macOS/Windows and non-x86-64 builds are not qualified.
+are excluded. OS credential-store integration is not implemented.
+macOS/Windows and non-x86-64 builds are not qualified.
 The APT repository snapshot is not pinned and byte-identical reproducibility
 is not established. The build now collects dependency source/licence assets
 and verifies their integrity; the maintainer must review redistribution terms

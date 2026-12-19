@@ -832,3 +832,108 @@ class QtTests(unittest.TestCase):
         self.assertTrue(self.window.receiver_button.isEnabled())
         self.assertIn("unavailable", self.window.status.text())
         backend.playback.assert_not_called()
+
+    def _reach_playing(self):
+        self.player._event.emit("loaded", 0)
+        APP.processEvents()
+        self.player.track_thread.join(timeout=2)
+        for _ in range(4):
+            APP.processEvents()
+        if self.player.cache_thread is not None:
+            self.player.cache_thread.join(timeout=2)
+        for _ in range(4):
+            APP.processEvents()
+        self.assertEqual(self.player.state, "playing")
+
+    def test_live_drop_shows_reconnecting_toast_and_recovers_without_error_page(self):
+        self.window.password = "session-secret"
+        self.window.play()
+        self._reach_playing()
+        self.player._result.emit(self.player.generation, "stream-error")
+        for _ in range(4):
+            APP.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertEqual(self.window.status_page.title.text(), "Reconnecting…")
+        self.assertEqual(self.window.status.text(), "Reconnecting to channel (attempt 1 of 3)…")
+        self.assertEqual(self.window.toast.text(), "Reconnecting to channel (attempt 1 of 3)…")
+        self.assertTrue(self.window.toast.isVisible())
+        self.assertTrue(self.window.retry_button.isHidden())
+        self.assertTrue(self.window.receiver_button.isEnabled())
+        self.player.recovery_timer.timeout.emit()
+        APP.processEvents()
+        self.assertEqual(self.player.state, "loading")
+        self.assertEqual(self.window.status.text(), "Reconnecting to channel (attempt 1 of 3)…")
+        self._reach_playing()
+        self.assertTrue(self.window.status_page.isHidden())
+        self.assertTrue(self.window.retry_button.isHidden())
+
+    def test_retry_exhaustion_shows_error_page_and_retry_playback_button(self):
+        self.window.password = "session-secret"
+        self.window.play()
+        self._reach_playing()
+        expected_delays = (1000, 2000, 4000)
+        for attempt, delay in enumerate(expected_delays, start=1):
+            self.player._handle_event("ended", 4)
+            APP.processEvents()
+            self.assertEqual(self.player.state, "reconnecting")
+            self.assertEqual(self.player.recovery_timer.interval(), delay)
+            self.assertEqual(self.window.toast.text(), f"Reconnecting to channel (attempt {attempt} of 3)…")
+            self.assertTrue(self.window.retry_button.isHidden())
+            self.player.recovery_timer.timeout.emit()
+            APP.processEvents()
+            self.assertEqual(self.player.state, "loading")
+        self.player._handle_event("ended", 4)
+        APP.processEvents()
+        self.assertEqual(self.player.state, "error")
+        self.assertEqual(self.window.status_page.title.text(), "Playback Ended")
+        self.assertFalse(self.window.retry_button.isHidden())
+        self.assertTrue(self.window.retry_button.isEnabled())
+        self.window.retry_button.click()
+        self.assertEqual(self.player.state, "loading")
+        self.assertTrue(self.window.retry_button.isHidden())
+
+    def test_channel_switch_cancels_reconnection_backoff_immediately(self):
+        self.window.local_backend.playback.side_effect = lambda uuid, name: (
+            Connection(channel_uuid=uuid, channel_name=name), "private")
+        self.window.set_catalogue([("a" * 32, "Channel A"), ("b" * 32, "Channel B")])
+        self.window.play()
+        self._reach_playing()
+        self.player._handle_event("ended", 4)
+        APP.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertTrue(self.player.recovery_timer.isActive())
+        self.window.channel_selector.setCurrentIndex(1)
+        APP.processEvents()
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertEqual(self.player.state, "loading")
+        self.assertEqual(self.player.connection.channel_uuid, "b" * 32)
+        self.assertEqual(self.player.recovery_attempt, 0)
+
+    def test_opening_preferences_cancels_reconnection_backoff_immediately(self):
+        self.window.password = "session-secret"
+        self.window.play()
+        self._reach_playing()
+        self.player._handle_event("ended", 4)
+        APP.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertTrue(self.player.recovery_timer.isActive())
+        before_loads = sum(cmd[0] == "loadfile" for cmd in self.core.commands)
+        with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog,                 patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
+            dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+            self.window.configure_receiver()
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertEqual(self.player.state, "error")
+        self.assertFalse(self.window.retry_button.isHidden())
+        self.assertEqual(sum(cmd[0] == "loadfile" for cmd in self.core.commands), before_loads)
+
+    def test_closing_window_cancels_reconnection_backoff_cleanly(self):
+        self.window.password = "session-secret"
+        self.window.play()
+        self._reach_playing()
+        self.player._handle_event("ended", 4)
+        APP.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertTrue(self.player.recovery_timer.isActive())
+        self.window.close()
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertIsNone(self.player._recovery_target)

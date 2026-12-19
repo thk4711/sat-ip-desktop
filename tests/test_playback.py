@@ -158,6 +158,185 @@ class TrackLifecycleTests(unittest.TestCase):
             release.set()
 
 
+class PlaybackRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        from satip_desktop.player import Player
+        self.app = _qt_app()
+        self.player = Player()
+        self.core = self.player.core = _FakeCore(tracks)
+        self.connection = Connection(channel_uuid="a" * 32, channel_name="Channel A")
+
+    def tearDown(self):
+        self.player.shutdown()
+        self.player.shutdown_thread.join(timeout=2)
+        self.assertFalse(self.player.shutdown_thread.is_alive())
+        self.app.processEvents()
+
+    def _finish_load(self):
+        self.player._handle_event("loaded", 0)
+        self.app.processEvents()
+        self.player.track_thread.join(timeout=2)
+        for _ in range(4):
+            self.app.processEvents()
+        if self.player.cache_thread is not None:
+            self.player.cache_thread.join(timeout=2)
+        for _ in range(4):
+            self.app.processEvents()
+
+    def _start_playing(self, connection=None, password="secret"):
+        self.player.play(connection or self.connection, password)
+        self._finish_load()
+        self.assertEqual(self.player.state, "playing")
+
+    def test_transient_live_drop_recovers_with_exponential_backoff_and_resets_counter(self):
+        attempts, errors = [], []
+        self.player.reconnecting.connect(lambda a, total: attempts.append((a, total)))
+        self.player.error.connect(errors.append)
+        self._start_playing(password="session-secret")
+
+        # First drop via stream-error -> schedules attempt 1 (1s).
+        self.player._result.emit(self.player.generation, "stream-error")
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertEqual(attempts, [(1, 3)])
+        self.assertEqual(errors, [])
+        self.assertTrue(self.player.recovery_timer.isActive())
+        self.assertEqual(self.player.recovery_timer.interval(), 1000)
+        self.assertEqual(self.player.password, "")
+
+        # Backoff fires -> attempt 1 starts with preserved credentials.
+        self.player.recovery_timer.timeout.emit()
+        self.app.processEvents()
+        self.assertEqual(self.player.state, "loading")
+        self.assertEqual(self.player.session[2], "session-secret")
+        attempt1_gen = self.player.generation
+
+        # Attempt 1 fails with unexpected EOF; trailing stream-error for same gen is ignored.
+        self.player._handle_event("ended", 4)
+        self.player._result.emit(attempt1_gen, "stream-error")
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertEqual(attempts, [(1, 3), (2, 3)])
+        self.assertEqual(self.player.recovery_timer.interval(), 2000)
+
+        # Attempt 2 succeeds -> counter resets and credentials are cleared from recovery state.
+        self.player.recovery_timer.timeout.emit()
+        self._finish_load()
+        self.assertEqual(self.player.state, "playing")
+        self.assertEqual(self.player.recovery_attempt, 0)
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertIsNone(self.player._recovery_target)
+        self.assertEqual(errors, [])
+
+        # A subsequent drop later starts a fresh 3-attempt budget at attempt 1 (1s).
+        self.player._handle_event("ended", 4)
+        self.app.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertEqual(attempts, [(1, 3), (2, 3), (1, 3)])
+        self.assertEqual(self.player.recovery_timer.interval(), 1000)
+
+    def test_recovery_exhaustion_after_three_attempts_falls_back_to_error(self):
+        attempts, errors = [], []
+        self.player.reconnecting.connect(lambda a, total: attempts.append((a, total)))
+        self.player.error.connect(errors.append)
+        self._start_playing()
+
+        # Drop -> attempt 1 (1s) -> timeout -> attempt 2 (2s) -> stream-error -> attempt 3 (4s) -> ended.
+        self.player._handle_event("ended", 4)
+        self.app.processEvents()
+        self.assertEqual(self.player.recovery_timer.interval(), 1000)
+
+        self.player.recovery_timer.timeout.emit()
+        self.app.processEvents()
+        self.player.timeout.timeout.emit()
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertEqual(self.player.recovery_timer.interval(), 2000)
+
+        self.player.recovery_timer.timeout.emit()
+        self.app.processEvents()
+        self.player._result.emit(self.player.generation, "stream-error")
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertEqual(self.player.recovery_timer.interval(), 4000)
+
+        self.player.recovery_timer.timeout.emit()
+        self.app.processEvents()
+        loads_before_final_drop = sum(cmd[0] == "loadfile" for cmd in self.core.commands)
+        self.player._handle_event("ended", 4)
+        for _ in range(4):
+            self.app.processEvents()
+
+        self.assertEqual(attempts, [(1, 3), (2, 3), (3, 3)])
+        self.assertEqual(self.player.state, "error")
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertEqual(self.player.recovery_attempt, 0)
+        self.assertEqual(self.player.password, "")
+        self.assertIsNone(self.player._recovery_target)
+        self.assertTrue(errors)
+        self.assertEqual(sum(cmd[0] == "loadfile" for cmd in self.core.commands), loads_before_final_drop)
+
+    def test_cancellation_during_backoff_via_stop_play_and_shutdown(self):
+        # stop() during backoff transitions cleanly to idle and clears credentials.
+        self._start_playing(password="pw-1")
+        self.player._handle_event("ended", 4)
+        self.assertEqual(self.player.state, "reconnecting")
+        self.assertTrue(self.player.recovery_timer.isActive())
+        loads = sum(cmd[0] == "loadfile" for cmd in self.core.commands)
+        self.player.stop()
+        self.assertEqual(self.player.state, "idle")
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertIsNone(self.player._recovery_target)
+        self.assertEqual(self.player.password, "")
+        self.player._retry_playback()
+        self.assertEqual(sum(cmd[0] == "loadfile" for cmd in self.core.commands), loads)
+
+        # play() of a new channel during backoff cancels recovery and starts fresh.
+        self._start_playing(password="pw-2")
+        self.player._handle_event("ended", 4)
+        self.assertEqual(self.player.state, "reconnecting")
+        other = Connection(channel_uuid="b" * 32, channel_name="Channel B")
+        self.player.play(other, "pw-new")
+        self.assertEqual(self.player.state, "loading")
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertEqual(self.player.recovery_attempt, 0)
+        self.assertFalse(self.player.had_playback)
+        self.assertEqual(self.player.connection, other)
+
+        # shutdown() during backoff stops the timer and ignores late retry callbacks.
+        self._finish_load()
+        self.player._handle_event("ended", 4)
+        self.assertEqual(self.player.state, "reconnecting")
+        loads = sum(cmd[0] == "loadfile" for cmd in self.core.commands)
+        self.player.shutdown()
+        self.assertFalse(self.player.recovery_timer.isActive())
+        self.assertIsNone(self.player._recovery_target)
+        self.player._retry_playback()
+        self.assertEqual(sum(cmd[0] == "loadfile" for cmd in self.core.commands), loads)
+
+    def test_non_recoverable_and_finite_failures_do_not_retry(self):
+        # Unsupported codec during recovery is non-recoverable.
+        self._start_playing()
+        self.player._handle_event("ended", 4)
+        self.player.recovery_timer.timeout.emit()
+        self.player._handle_tracks(self.player.generation, tracks(codec="hevc"))
+        for _ in range(4):
+            self.app.processEvents()
+        self.assertEqual(self.player.state, "error")
+        self.assertFalse(self.player.recovery_timer.isActive())
+
+        # Finite demo streams do not auto-retry on unexpected end.
+        self.player.finite_stream = True
+        self._start_playing()
+        self.player._handle_event("ended", 4)
+        self.assertEqual(self.player.state, "error")
+        self.assertFalse(self.player.recovery_timer.isActive())
+
+
 class ShutdownBoundsTests(unittest.TestCase):
     def test_main_uses_bounded_worker_joins_and_still_closes_backend(self):
         from satip_desktop.__main__ import SHUTDOWN_JOIN_TIMEOUT, main

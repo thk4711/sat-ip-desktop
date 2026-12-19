@@ -296,6 +296,7 @@ class Window(QMainWindow):
         self.backend_worker = None
         self.settings_dialog = None
         self.settings_interrupted = False
+        self._reconnect_toast = False
         self.local_ready.connect(self.local_started, Qt.ConnectionType.QueuedConnection)
         self.player = player or Player(self)
         self.player.timeshift_enabled = preferences.timeshift_enabled
@@ -492,6 +493,7 @@ class Window(QMainWindow):
         self.mute.toggled.connect(self.volume_changed)
         self.player.ready.connect(self.ready)
         self.player.state_changed.connect(self.state_changed)
+        self.player.reconnecting.connect(self.reconnecting_changed)
         self.player.error.connect(self.show_error)
         self.player.closed.connect(self.finish_shutdown, Qt.ConnectionType.QueuedConnection)
         self.player.timeshift_changed.connect(self.timeshift_changed)
@@ -727,21 +729,33 @@ class Window(QMainWindow):
         self.player.volume(self.volume.value(), self.mute.isChecked())
         self.state_changed(self.player.state)
 
+    @staticmethod
+    def reconnect_message(attempt, total):
+        return f"Reconnecting to channel (attempt {attempt} of {total})…"
+
     def state_changed(self, state):
         available = self.demo_mode or (self.local_backend is not None and self.receiver_ready)
+        reconnecting = (state == "reconnecting"
+                        or (state in ("loading", "stopping") and self.player.recovering()))
         self.retry_button.setVisible(state == "error")
         self.retry_button.setEnabled(self.render_ready and available and self.backend_worker is None and state == "error")
-        self.receiver_button.setEnabled(self.backend_worker is None and state not in ("stopping", "broken"))
+        self.receiver_button.setEnabled(self.backend_worker is None and (reconnecting or state not in ("stopping", "broken")))
         self.timeshift_changed(self.player.timeshift_status)
         connection = self.player.connection
-        active_channel = connection.channel_uuid if connection and state in ("loading", "playing") else ""
+        active_channel = connection.channel_uuid if connection and (state in ("loading", "playing") or reconnecting) else ""
         self.guide.select(self.local_backend if not self.demo_mode else None, active_channel)
-        self.status.setText({"idle": "Choose a favourite channel to watch.",
-                             "loading": "Opening channel…", "playing": "Playing",
-                             "stopping": "Stopping…", "error": "Playback ended"}.get(state, state))
-        page = {"idle": ("tv", "No Channel Playing"), "loading": ("tv", "Opening Channel…"),
-                "stopping": ("tv", "Stopping…"), "error": ("dialog-warning", "Playback Ended"),
-                "broken": ("dialog-warning", "Restart Required")}.get(state, ("tv", ""))
+        if reconnecting:
+            attempt = self.player.recovery_attempt or 1
+            total = len(self.player.RECOVERY_DELAYS)
+            self.status.setText(self.reconnect_message(attempt, total))
+            page = ("network-wired", "Reconnecting…")
+        else:
+            self.status.setText({"idle": "Choose a favourite channel to watch.",
+                                 "loading": "Opening channel…", "playing": "Playing",
+                                 "stopping": "Stopping…", "error": "Playback ended"}.get(state, state))
+            page = {"idle": ("tv", "No Channel Playing"), "loading": ("tv", "Opening Channel…"),
+                    "stopping": ("tv", "Stopping…"), "error": ("dialog-warning", "Playback Ended"),
+                    "broken": ("dialog-warning", "Restart Required")}.get(state, ("tv", ""))
         if self.backend_worker is not None:
             self.status.setText("Connecting to your tuner…")
             page = ("network-wired", "Connecting…")
@@ -752,6 +766,10 @@ class Window(QMainWindow):
         self.setup_button.setVisible(not available and self.backend_worker is None and not self.demo_mode
                                      and self.local_backend is not None and state not in ("stopping", "broken"))
         self.status_page.setVisible(state != "playing")
+        if state in ("playing", "idle") and self._reconnect_toast:
+            self._reconnect_toast = False
+            self.toast_timer.stop()
+            self.toast_fader.fade_out()
         self.update_desktop_services()
         if state != "playing":
             self.video.unsetCursor()
@@ -783,7 +801,8 @@ class Window(QMainWindow):
 
     def programme_changed(self, text, tooltip):
         connection = self.player.connection
-        self.channel.setText(connection.channel_name if connection and self.player.state in ("loading", "playing")
+        self.channel.setText(connection.channel_name
+                             if connection and self.player.state in ("loading", "playing", "reconnecting")
                              else self.channel.text())
         self.setWindowTitle(f"{self.channel.text()} – SAT-IP Desktop" if self.channel.text() != "SAT-IP Desktop"
                             else "SAT-IP Desktop")
@@ -809,7 +828,7 @@ class Window(QMainWindow):
         paused = playing and status.get("paused", False)
         current, _following = current_next(self.guide.events, time.time())
         available = self.demo_mode or (self.local_backend is not None and self.receiver_ready)
-        return {"channel_uuid": connection.channel_uuid if connection and state in ("loading", "playing") else "",
+        return {"channel_uuid": connection.channel_uuid if connection and state in ("loading", "playing", "reconnecting") else "",
                 "channel": self.channel.text(), "title": current["title"] if current else "", "art": "",
                 "status": "Paused" if paused else "Playing" if playing else "Stopped",
                 "volume": 0.0 if self.mute.isChecked() else self.volume.value() / 100,
@@ -1010,6 +1029,11 @@ class Window(QMainWindow):
         self.pending_channel = connection
         if self.player.state in ("loading", "playing"):
             self.player.stop()
+        elif self.player.state == "reconnecting":
+            self.player.cancel_recovery()
+            self.play_pending()
+        elif self.player.state == "stopping":
+            self.player.cancel_recovery()
         elif self.player.state in ("idle", "error"):
             self.play_pending()
 
@@ -1025,6 +1049,8 @@ class Window(QMainWindow):
         if self.local_backend is None and not self.demo_mode:
             self.show_error("The bundled TV backend is unavailable. Use the AppImage to set up TV.")
             return
+        if self.player.recovering():
+            self.player.cancel_recovery(to_error=True)
         from .receiver_gui import ReceiverDialog, LocalSettingsDialog
         from .resources import appdir
         try:
@@ -1075,6 +1101,10 @@ class Window(QMainWindow):
         if self.shutting_down or self.player.state in ("broken", "stopping"):
             completed(False)
             return
+        if self.player.state == "reconnecting":
+            self.player.cancel_recovery()
+            completed(True)
+            return
         if self.player.state in ("idle", "error"):
             completed(True)
             return
@@ -1095,14 +1125,24 @@ class Window(QMainWindow):
         self.player.state_changed.connect(stopped)
         self.player.stop()
 
-    def show_error(self, message):
-        self.status.setText(message)
-        # Failures remain visible over video and in fullscreen, like a GNOME toast.
+    def show_toast(self, message):
         self.toast.setText(message)
         self.place_overlays()
         self.toast_fader.fade_in()
         self.toast.raise_()
         self.toast_timer.start()
+
+    def reconnecting_changed(self, attempt, total):
+        message = self.reconnect_message(attempt, total)
+        self.status.setText(message)
+        self._reconnect_toast = True
+        self.show_toast(message)
+
+    def show_error(self, message):
+        self._reconnect_toast = False
+        self.status.setText(message)
+        # Failures remain visible over video and in fullscreen, like a GNOME toast.
+        self.show_toast(message)
 
     def play(self):
         if not self.demo_mode and (self.local_backend is None or not self.receiver_ready):
