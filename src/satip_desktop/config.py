@@ -18,7 +18,7 @@ class Connection:
     username: str = ""
     trusted_http: bool = False
 
-    def validate(self, require_channel=True):
+    def validate(self, require_channel: bool = True) -> "Connection":
         if (not all(isinstance(value, str) for value in (self.address, self.channel_uuid,
                                                         self.channel_name, self.username))
                 or type(self.trusted_http) is not bool):
@@ -50,7 +50,7 @@ class Connection:
             raise ValueError("Invalid playback username")
         return self
 
-    def stream_url(self):
+    def stream_url(self) -> str:
         self.validate()
         return self.address.rstrip("/") + f"/stream/channel/{self.channel_uuid}?profile=pass"
 
@@ -70,9 +70,15 @@ class Preferences:
     timeshift_gib: int = 4
     all_languages: bool = False
     audio_languages: list[str] = field(default_factory=lambda: ["deu"])
+    prefer_surround: bool = False
+    include_accessibility_audio: bool = False
+    hardware_decoding: bool = False
+    ui_language: str = "system"
 
-    def validate(self):
+    def validate(self) -> "Preferences":
         from .languages import normalize_language
+        if not isinstance(self.ui_language, str) or self.ui_language not in ("system", "en", "de"):
+            raise ValueError("Invalid interface language")
         if (type(self.all_languages) is not bool or not isinstance(self.audio_languages, list)
                 or len(self.audio_languages) > 256
                 or any(not isinstance(code, str) or normalize_language(code) != code
@@ -86,6 +92,10 @@ class Preferences:
             raise ValueError("Invalid preference flag")
         if type(self.timeshift_enabled) is not bool:
             raise ValueError("Invalid time-shift preference")
+        if (type(self.prefer_surround) is not bool
+                or type(self.include_accessibility_audio) is not bool
+                or type(self.hardware_decoding) is not bool):
+            raise ValueError("Invalid playback preference")
         if type(self.timeshift_gib) is not int or not 1 <= self.timeshift_gib <= 64:
             raise ValueError("Time-shift storage limit must be between 1 and 64 GiB")
         if (type(self.width) is not int or not 480 <= self.width <= 7680
@@ -100,7 +110,7 @@ class Preferences:
         return self
 
 
-def preferences_path():
+def preferences_path() -> Path:
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData/Roaming"))
     elif sys.platform == "darwin":
@@ -111,7 +121,7 @@ def preferences_path():
     return base / "satip-desktop/preferences.json"
 
 
-def load_preferences(path):
+def load_preferences(path: Path) -> Preferences:
     if not path.exists():
         return Preferences()
     try:
@@ -123,7 +133,7 @@ def load_preferences(path):
         raise ValueError("Cannot read desktop preferences; the existing file was not changed") from None
 
 
-def save_preferences(path, preferences):
+def save_preferences(path: Path, preferences: Preferences) -> None:
     preferences.validate()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, name = tempfile.mkstemp(prefix=".preferences-", dir=path.parent)

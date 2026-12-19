@@ -5,8 +5,41 @@ import math
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from .playback import media_tracks
+from .playback import list_media_tracks, media_tracks
 from .stream import TVStream
+
+
+def mpv_options(*, hardware_decoding=False, hwdec_interop="auto", prefer_surround=False):
+    """Build libmpv constructor options for software or safe hardware decoding."""
+    return {
+        "config": False,
+        "vo": "libmpv",
+        "hwdec": "auto-safe" if hardware_decoding else "no",
+        "idle": True,
+        "pause": True,
+        "vid": "auto",
+        "aid": "no",
+        "sid": "no",
+        "audio_channels": "auto-safe" if prefer_surround else "stereo",
+        "audio_spdif": "",
+        "volume_max": 100,
+        "deinterlace": True,
+        "input_default_bindings": False,
+        "input_vo_keyboard": False,
+        "osc": False,
+        "load_scripts": False,
+        "ytdl": False,
+        "terminal": False,
+        "msg_level": "all=no",
+        "demuxer_lavf_format": "mpegts",
+        "dither_depth": "no",
+        "fbo_format": "rgba8",
+        "gpu_dumb_mode": not hardware_decoding,
+        "gpu_hwdec_interop": hwdec_interop if hardware_decoding else "no",
+        "cache": True,
+        "cache_secs": 3,
+        "demuxer_max_bytes": 16 * 1024 * 1024,
+    }
 
 
 class Player(QObject):
@@ -14,8 +47,10 @@ class Player(QObject):
 
     ready = Signal()
     error = Signal(str)
+    notice = Signal(str)
     reconnecting = Signal(int, int)
     state_changed = Signal(str)
+    tracks_changed = Signal(object, object)
     closed = Signal()
     _event = Signal(str, int)
     _native_event = Signal(str, int, int)
@@ -48,6 +83,18 @@ class Player(QObject):
         self.timeshift_gib = 4
         self.audio_languages = ["deu"]
         self.playback_audio_languages = list(self.audio_languages)
+        self.prefer_surround = False
+        self.include_accessibility_audio = False
+        self.hardware_decoding = False
+        self.active_hardware_decoding = False
+        self.playback_prefer_surround = False
+        self.playback_include_accessibility = False
+        self.available_audio_tracks = []
+        self.available_subtitle_tracks = []
+        self.selected_audio_id = None
+        self.selected_audio_pid = None
+        self.selected_subtitle_id = None
+        self.selected_subtitle_pid = None
         self.timeshift_engine = None
         self.retiring_timeshift = None
         self.timeshift_status = {"enabled": False, "available": False, "paused": False}
@@ -88,24 +135,29 @@ class Player(QObject):
         self.recovery_timer.setSingleShot(True)
         self.recovery_timer.timeout.connect(self._retry_playback)
 
-    def initialize(self):
+    def reset_core(self):
+        core, self.core = self.core, None
+        self.active_hardware_decoding = False
+        if core is not None:
+            try:
+                core.terminate()
+            except Exception:
+                pass
+
+    def initialize(self, *, force_software=False, hwdec_interop="auto"):
         from .resources import import_mpv
         mpv = import_mpv()  # Lazy; package lookup never needs a host mpv/linker.
         # QApplication may reset LC_NUMERIC after python-mpv has been imported.
         # libmpv can abort the process unless its numeric locale is C.
         locale.setlocale(locale.LC_NUMERIC, "C")
         self.binding = mpv
-        self.core = mpv.MPV(
-            config=False, vo="libmpv", hwdec="no", idle=True, pause=True,
-            vid="auto", aid="no", sid="no", audio_channels="stereo",
-            audio_spdif="", volume_max=100, deinterlace=True,
-            input_default_bindings=False, input_vo_keyboard=False,
-            osc=False, load_scripts=False, ytdl=False, terminal=False, msg_level="all=no",
-            demuxer_lavf_format="mpegts",
-            dither_depth="no", fbo_format="rgba8",
-            gpu_dumb_mode=True, gpu_hwdec_interop="no",
-            cache=True, cache_secs=3, demuxer_max_bytes=16 * 1024 * 1024,
-        )
+        use_hw = bool(self.hardware_decoding) and not force_software
+        self.active_hardware_decoding = use_hw
+        self.core = mpv.MPV(**mpv_options(
+            hardware_decoding=use_hw,
+            hwdec_interop=hwdec_interop,
+            prefer_surround=self.prefer_surround,
+        ))
 
         native_generation = self.generation
         @self.core.event_callback("start-file", "file-loaded", "end-file")
@@ -243,11 +295,43 @@ class Player(QObject):
         self._clear_recovery()
         self._start_playback(connection, password)
 
+    def _clear_tracks(self):
+        changed = bool(self.available_audio_tracks or self.available_subtitle_tracks
+                       or self.selected_audio_id is not None or self.selected_subtitle_id is not None)
+        self.available_audio_tracks = []
+        self.available_subtitle_tracks = []
+        self.selected_audio_id = None
+        self.selected_audio_pid = None
+        self.selected_subtitle_id = None
+        self.selected_subtitle_pid = None
+        if changed:
+            self.tracks_changed.emit([], [])
+
+    def _timeshift_track_policy(self):
+        return {
+            "languages": tuple(self.playback_audio_languages),
+            "multichannel": bool(self.playback_prefer_surround),
+            "include_accessibility": bool(self.playback_include_accessibility),
+            "saved_pid": self.selected_audio_pid,
+            "subtitle_id": self.selected_subtitle_id,
+            "subtitle_pid": self.selected_subtitle_pid,
+        }
+
+    def set_audio_policy(self, prefer_surround, include_accessibility):
+        self.prefer_surround = bool(prefer_surround)
+        self.include_accessibility_audio = bool(include_accessibility)
+        if self.core is not None and not self.closing:
+            self.commands([("set_property", "audio-channels",
+                            "auto-safe" if self.prefer_surround else "stereo")])
+
     def _start_playback(self, connection, password):
         if self.core is None or self.state not in ("idle", "error", "reconnecting") or self.closing:
             return
         connection.validate()
         self.playback_audio_languages = list(self.audio_languages)
+        self.playback_prefer_surround = bool(self.prefer_surround)
+        self.playback_include_accessibility = bool(self.include_accessibility_audio)
+        self._clear_tracks()
         self.generation += 1
         self.failure = None
         self.connection, self.password = connection, password
@@ -266,7 +350,8 @@ class Player(QObject):
                 lambda status: self._timeshift_changed.emit(generation, status),
                 lambda message: self._timeshift_notice.emit(generation, message),
                 lambda _message: self._result.emit(generation, "command-error"),
-                audio_languages=self.playback_audio_languages)
+                audio_languages=self.playback_audio_languages,
+                track_policy=self._timeshift_track_policy)
         else:
             self.timeshift_status = {"enabled": False, "available": False, "paused": False,
                                      "problem": "Time shifting disabled." if not self.timeshift_enabled else
@@ -285,9 +370,12 @@ class Player(QObject):
         self._cancel_startup_cache()
         self.commands([("set_property", "volume", self.volume_value),
                        ("set_property", "mute", self.muted),
+                       ("set_property", "audio-channels",
+                        "auto-safe" if self.playback_prefer_surround else "stereo"),
                        ("set_property", "pause", True),
                        ("set_property", "vid", "auto"),
                        ("set_property", "aid", "no"),
+                       ("set_property", "sid", "no"),
                        ("loadfile", path or f"satiptv://{self.generation}", "replace")])
 
     def _handle_native_event(self, event, reason, generation):
@@ -355,20 +443,74 @@ class Player(QObject):
         self.tracks_pending = False
         self.track_timer.stop()
         try:
-            video, audio = media_tracks(tracks, self.playback_audio_languages)
+            video, audio = media_tracks(
+                tracks,
+                self.playback_audio_languages,
+                multichannel=self.playback_prefer_surround,
+                include_accessibility=self.playback_include_accessibility,
+                saved_pid=self.selected_audio_pid,
+            )
         except (ValueError, TypeError, KeyError):
             self.fail("Channel needs H.264/MPEG-2 video and supported normal audio", recoverable=False)
             return
-        commands = [("set_property", "vid", video), ("set_property", "aid", audio)]
+        audio_list, sub_list = list_media_tracks(tracks)
+        self.selected_audio_id = audio
+        self.selected_audio_pid = next((t["pid"] for t in audio_list if t["id"] == audio), None)
+        for item in audio_list:
+            item["selected"] = item["id"] == audio
+        for item in sub_list:
+            item["selected"] = item["id"] == self.selected_subtitle_id
+        self.available_audio_tracks = audio_list
+        self.available_subtitle_tracks = sub_list
+        self.tracks_changed.emit([dict(t) for t in audio_list], [dict(t) for t in sub_list])
+        sub = self.selected_subtitle_id if self.selected_subtitle_id is not None else "no"
+        commands = [("set_property", "vid", video), ("set_property", "aid", audio),
+                    ("set_property", "sid", sub)]
         if self.finite_stream:
             # Short demo files may reach EOF before accumulating a second.
             self.commands([*commands, ("set_property", "pause", False)], success="playing")
         else:
             # Selecting audio rebuilds its packet queue. Track discovery (or
-            # cache-secs) is not readiness: build the Pi's one-second cushion
+            # cache-secs) is not readiness: build the one-second startup cushion
             # AFTER selection rather than stalling shortly after first output.
             self.startup_pending = True
             self.commands(commands, success="tracks-selected")
+
+    def select_audio(self, track_id):
+        if self.core is None or self.closing or self.state != "playing":
+            return False
+        chosen = next((t for t in self.available_audio_tracks if t["id"] == track_id), None)
+        if chosen is None:
+            return False
+        self.selected_audio_id = chosen["id"]
+        self.selected_audio_pid = chosen["pid"]
+        for item in self.available_audio_tracks:
+            item["selected"] = item["id"] == chosen["id"]
+        self.commands([("set_property", "aid", chosen["id"])])
+        self.tracks_changed.emit([dict(t) for t in self.available_audio_tracks],
+                                 [dict(t) for t in self.available_subtitle_tracks])
+        return True
+
+    def select_subtitle(self, track_id):
+        if self.core is None or self.closing or self.state != "playing":
+            return False
+        if track_id is None:
+            self.selected_subtitle_id = None
+            self.selected_subtitle_pid = None
+            value = "no"
+        else:
+            chosen = next((t for t in self.available_subtitle_tracks if t["id"] == track_id), None)
+            if chosen is None:
+                return False
+            self.selected_subtitle_id = chosen["id"]
+            self.selected_subtitle_pid = chosen["pid"]
+            value = chosen["id"]
+        for item in self.available_subtitle_tracks:
+            item["selected"] = item["id"] == self.selected_subtitle_id
+        self.commands([("set_property", "sid", value)])
+        self.tracks_changed.emit([dict(t) for t in self.available_audio_tracks],
+                                 [dict(t) for t in self.available_subtitle_tracks])
+        return True
 
     def _cancel_startup_cache(self):
         self.startup_pending = False
@@ -474,6 +616,7 @@ class Player(QObject):
             return
         self.failure = None
         self.timeout.stop()
+        self._clear_tracks()
         self.timeshift_status = {"enabled": False, "available": False, "paused": False}
         self.timeshift_changed.emit(self.timeshift_status)
         self.password = ""
@@ -502,6 +645,36 @@ class Player(QObject):
         self.volume_value, self.muted = value, mute
         self.commands([("set_property", "volume", value),
                        ("set_property", "mute", mute)])
+
+    def read_stream_info(self):
+        """Read current playback telemetry from libmpv (call from a worker thread)."""
+        core = self.core
+        if core is None or self.closing:
+            return {}
+        def prop(name):
+            try:
+                return getattr(core, name)
+            except Exception:
+                return None
+        vparams = prop("video_params") or {}
+        aparams = prop("audio_params") or {}
+        width = vparams.get("w") if isinstance(vparams, dict) else None
+        height = vparams.get("h") if isinstance(vparams, dict) else None
+        fps = prop("estimated_vf_fps") or prop("container_fps")
+        return {
+            "video_codec": prop("video_codec_name") or prop("video_codec"),
+            "width": width if isinstance(width, int) and width > 0 else None,
+            "height": height if isinstance(height, int) and height > 0 else None,
+            "fps": float(fps) if isinstance(fps, (int, float)) and math.isfinite(fps) and fps > 0 else None,
+            "video_bitrate": prop("video_bitrate"),
+            "hwdec": prop("hwdec_current"),
+            "audio_codec": prop("audio_codec_name"),
+            "audio_channels": aparams.get("channel-count") if isinstance(aparams, dict) else None,
+            "audio_bitrate": prop("audio_bitrate"),
+            "dropped_frames": prop("frame_drop_count"),
+            "decoder_dropped": prop("decoder_frame_drop_count"),
+            "cache_duration": prop("demuxer_cache_duration"),
+        }
 
     def timeshift_action(self, action, delta=0):
         if self.state != "playing":
@@ -557,6 +730,6 @@ class Player(QObject):
             finally:
                 self.closed.emit()
         # The video surface must free its GL render context BEFORE this method.
-        # Network teardown stays off Qt's GUI thread; no Pi process is touched.
+        # Network teardown stays off Qt's GUI thread; no external process is touched.
         self.shutdown_thread = threading.Thread(target=terminate, name="mpv-shutdown")
         self.shutdown_thread.start()

@@ -91,3 +91,19 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertEqual(preferences_path(), Path("/example/profile/satip-desktop/preferences.json"))
             with patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative"}):
                 self.assertEqual(preferences_path(), Path.home() / ".config/satip-desktop/preferences.json")
+
+    def test_playback_preferences_roundtrip_validation_and_legacy_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "preferences.json"
+            legacy = {"connection": {"channel_uuid": UUID}, "volume": 50}
+            path.write_text(json.dumps(legacy))
+            loaded = load_preferences(path)
+            self.assertFalse(loaded.hardware_decoding)
+            self.assertFalse(loaded.prefer_surround)
+            self.assertFalse(loaded.include_accessibility_audio)
+            updated = replace(loaded, hardware_decoding=True, prefer_surround=True, include_accessibility_audio=True)
+            save_preferences(path, updated)
+            self.assertEqual(load_preferences(path), updated)
+            for field in ("hardware_decoding", "prefer_surround", "include_accessibility_audio"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    replace(updated, **{field: "yes"}).validate()

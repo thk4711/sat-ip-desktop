@@ -48,6 +48,44 @@ class MediaPolicyTests(unittest.TestCase):
         self.assertEqual(media_tracks(tracks(language=None)), (1, 2))
         self.assertEqual(media_tracks(tracks(language="eng")), (1, 2))
 
+    def test_multichannel_accessibility_saved_pid_and_track_listing(self):
+        from satip_desktop.playback import format_audio_track, format_subtitle_track, list_media_tracks
+        from satip_desktop.player import mpv_options
+        items = [
+            {"type": "video", "id": 1, "codec": "h264", "demux-w": 1920, "demux-h": 1080},
+            {"type": "audio", "id": 2, "codec": "mp2", "lang": "deu", "visual-impaired": False,
+             "hearing-impaired": False, "external": False, "src-id": 301, "demux-channel-count": 2},
+            {"type": "audio", "id": 3, "codec": "ac3", "lang": "deu", "visual-impaired": False,
+             "hearing-impaired": False, "external": False, "src-id": 302, "demux-channel-count": 6},
+            {"type": "audio", "id": 4, "codec": "mp2", "lang": "eng", "visual-impaired": True,
+             "hearing-impaired": False, "external": False, "src-id": 303, "demux-channel-count": 2},
+            {"type": "sub", "id": 5, "codec": "dvb_subtitle", "lang": "deu", "hearing-impaired": False,
+             "external": False, "src-id": 401},
+            {"type": "sub", "id": 6, "codec": "dvb_teletext", "lang": "deu", "hearing-impaired": True,
+             "external": False, "src-id": 402},
+        ]
+        # Stereo preference picks MP2; multichannel picks Dolby 5.1 AC3.
+        self.assertEqual(media_tracks(items, ["deu"], multichannel=False), (1, 2))
+        self.assertEqual(media_tracks(items, ["deu"], multichannel=True), (1, 3))
+        # Accessibility off skips English AD and falls back to German; on selects English AD.
+        self.assertEqual(media_tracks(items, ["eng"], include_accessibility=False), (1, 2))
+        self.assertEqual(media_tracks(items, ["eng"], include_accessibility=True), (1, 4))
+        # Saved PID preserves explicit runtime selection even if AD/secondary language.
+        self.assertEqual(media_tracks(items, ["deu"], saved_pid=303), (1, 4))
+        audio, subs = list_media_tracks(items)
+        self.assertEqual([t["id"] for t in audio], [2, 3, 4])
+        self.assertEqual([t["id"] for t in subs], [5, 6])
+        self.assertIn("Dolby 5.1", format_audio_track(audio[1]))
+        self.assertIn("Audio Description", format_audio_track(audio[2]))
+        self.assertIn("DVB", format_subtitle_track(subs[0]))
+        self.assertIn("Teletext", format_subtitle_track(subs[1]))
+        self.assertEqual(mpv_options(hardware_decoding=False)["hwdec"], "no")
+        self.assertEqual(mpv_options(hardware_decoding=True)["hwdec"], "auto-safe")
+        self.assertEqual(mpv_options(hardware_decoding=True)["gpu_hwdec_interop"], "auto")
+        self.assertEqual(mpv_options(hardware_decoding=True, hwdec_interop="vaapi")["gpu_hwdec_interop"], "vaapi")
+        self.assertEqual(mpv_options(hardware_decoding=False, hwdec_interop="vaapi")["gpu_hwdec_interop"], "no")
+        self.assertEqual(mpv_options(prefer_surround=True)["audio_channels"], "auto-safe")
+
 
 def _qt_app():
     from PySide6.QtWidgets import QApplication

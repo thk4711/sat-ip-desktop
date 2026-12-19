@@ -18,13 +18,6 @@ from .timeshift_storage import LocalStorage, StorageUnavailable, ram_directory, 
 LOG = logging.getLogger(__name__)
 
 
-def desktop_notice(text):
-    return (text.replace("USB storage", "local storage").replace("USB time shift", "Local time shift")
-            .replace("USB time-shift", "Local time-shift")
-            .replace("connect and configure local storage", "check local storage and free space")
-            .replace("USB capture", "Local capture"))
-
-
 class LibmpvAdapter:
     def __init__(self, core, handover):
         self.core = core
@@ -71,11 +64,13 @@ class LibmpvAdapter:
 
 class DesktopTimeshift:
     def __init__(self, core, connection, password, budget, prepared, changed, notice, failed,
-                 *, storage=None, runtime_factory=ram_directory, buffer_factory=None, audio_languages=None):
+                 *, storage=None, runtime_factory=ram_directory, buffer_factory=None,
+                 audio_languages=None, track_policy=None):
         self.core = core
         self.connection = connection
         self.password = password
         self.audio_languages = tuple(audio_languages) if audio_languages is not None else ("deu",)
+        self.track_policy = track_policy
         self.storage = storage or LocalStorage(max_bytes=budget)
         self.prepared, self.changed, self.notice, self.failed = prepared, changed, notice, failed
         self.runtime_factory = runtime_factory
@@ -155,14 +150,46 @@ class DesktopTimeshift:
                                               "--storage", str(self.storage.directory),
                                               "--budget", str(self.storage.max_bytes)))
 
+    def _current_track_policy(self):
+        policy = getattr(self, "track_policy", None)
+        if callable(policy):
+            return policy()
+        return {"languages": self.audio_languages, "multichannel": False,
+                "include_accessibility": False, "saved_pid": None,
+                "subtitle_id": None, "subtitle_pid": None}
+
+    @staticmethod
+    def _resolve_subtitle(tracks, policy):
+        sub_pid = policy.get("subtitle_pid")
+        sub_id = policy.get("subtitle_id")
+        if sub_pid is not None:
+            for track in tracks or []:
+                if (track.get("type") == "sub" and track.get("external") is False
+                        and track.get("src-id", track.get("demux-id")) == sub_pid
+                        and type(track.get("id")) is int):
+                    return track["id"]
+        if sub_id is not None:
+            for track in tracks or []:
+                if track.get("type") == "sub" and track.get("id") == sub_id:
+                    return sub_id
+        return "no"
+
     async def reload(self, path, _start, paused):
         self.handover.set()
         try:
             # This is the same programme stream, not a channel change. Select
             # its validated audio BEFORE loading: aid=no would discard early
             # archive audio packets, making the saved pause point unseekable.
-            video, audio = media_tracks(await self.ipc.get("track-list"), self.audio_languages)
-            for name, value in (("pause", True), ("vid", video), ("aid", audio),
+            policy = self._current_track_policy()
+            initial_tracks = await self.ipc.get("track-list")
+            video, audio = media_tracks(
+                initial_tracks, policy["languages"],
+                multichannel=policy["multichannel"],
+                include_accessibility=policy["include_accessibility"],
+                saved_pid=policy["saved_pid"],
+            )
+            sub = self._resolve_subtitle(initial_tracks, policy)
+            for name, value in (("pause", True), ("vid", video), ("aid", audio), ("sid", sub),
                                 ("cache-secs", 60 if not self.ts.buffer.live_reader else 3)):
                 await self.ipc.command("set_property", name, value)
             await self.ipc.command("loadfile", path, "replace")
@@ -171,10 +198,19 @@ class DesktopTimeshift:
                 try:
                     if await self.ipc.get("path") == path:
                         position = await self.ipc.get("time-pos")
-                        video, audio = media_tracks(await self.ipc.get("track-list"), self.audio_languages)
+                        reloaded_tracks = await self.ipc.get("track-list")
+                        policy = self._current_track_policy()
+                        video, audio = media_tracks(
+                            reloaded_tracks, policy["languages"],
+                            multichannel=policy["multichannel"],
+                            include_accessibility=policy["include_accessibility"],
+                            saved_pid=policy["saved_pid"],
+                        )
+                        sub = self._resolve_subtitle(reloaded_tracks, policy)
                         if type(position) in (int, float):
                             await self.ipc.command("set_property", "vid", video)
                             await self.ipc.command("set_property", "aid", audio)
+                            await self.ipc.command("set_property", "sid", sub)
                             await self.ipc.command("set_property", "pause", paused)
                             return
                 except (IPCError, ValueError, TypeError, KeyError):
@@ -253,7 +289,7 @@ class DesktopTimeshift:
                     else:
                         text = await self.ts.action(self.ipc, action)
                         if "unavailable" in text or "Building" in text or "inactive" in text:
-                            self.notice(desktop_notice(text))
+                            self.notice(text)
                         self.seek_target = None
                     self.publish(reveal=True)
                 except (IPCError, OSError, ValueError) as error:
@@ -283,7 +319,7 @@ class DesktopTimeshift:
                     if reset:
                         await self.recover()
                     if self.ts.notice:
-                        self.notice(desktop_notice(self.ts.notice))
+                        self.notice(self.ts.notice)
                         self.ts.notice = ""
                     self.publish()
                 except (IPCError, OSError, ValueError) as error:
@@ -300,7 +336,7 @@ class DesktopTimeshift:
             return
         self.handover.set()
         try:
-            message = desktop_notice(self.ts.notice) or "Time-shift capture or storage failed; returning to live TV."
+            message = self.ts.notice or "Time-shift capture or storage failed; returning to live TV."
             await self.ts.close()
             self.ts.notice = ""
             await self.ipc.command("set_property", "pause", False)
@@ -321,7 +357,6 @@ class DesktopTimeshift:
         status = self.ts.status()
         if self.seek_target is not None and self.ts.ranges:
             status["behind_live_seconds"] = max(0, self.ts.ranges[-1][1] - self.seek_target)
-        status["notice"] = desktop_notice(status["notice"])
         status["reveal"] = reveal
         self.changed(status)
 

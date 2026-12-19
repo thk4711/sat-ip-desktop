@@ -15,7 +15,7 @@ from satip_desktop.core.rolling import RollingBuffer, retained, RESERVE, SEGMENT
 from satip_desktop.core.timeshift import Timeshift
 from satip_desktop.config import Preferences
 from satip_desktop.resources import ffmpeg_binary
-from satip_desktop.timeshift import DesktopTimeshift, LibmpvAdapter, desktop_notice
+from satip_desktop.timeshift import DesktopTimeshift, LibmpvAdapter
 from satip_desktop.timeshift_storage import LocalStorage, cache_directory, ram_directory, cleanup_runtime
 from satip_desktop.core.state import atomic_json
 from test_playback import tracks
@@ -180,6 +180,27 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(commands[-1], ("set_property", "pause", True))
         self.assertFalse(engine.handover.is_set())
 
+    async def test_reload_preserves_runtime_selected_audio_pid_and_subtitle(self):
+        engine = DesktopTimeshift.__new__(DesktopTimeshift)
+        engine.handover = threading.Event()
+        engine.audio_languages = ("deu",)
+        engine.track_policy = lambda: {
+            "languages": ("deu",), "multichannel": False, "include_accessibility": False,
+            "saved_pid": 302, "subtitle_id": 5, "subtitle_pid": 401,
+        }
+        engine.ts = SimpleNamespace(buffer=SimpleNamespace(live_reader=False))
+        multilingual = tracks()
+        multilingual.append({**multilingual[1], "id": 3, "src-id": 302, "lang": "eng"})
+        multilingual.append({"type": "sub", "id": 5, "codec": "dvb_subtitle", "lang": "deu",
+                             "external": False, "src-id": 401})
+        values = {"track-list": multilingual, "path": "http://127.0.0.1/archive", "time-pos": 50}
+        engine.ipc = SimpleNamespace(closed=False, command=AsyncMock(),
+                                     get=AsyncMock(side_effect=lambda name: values[name]))
+        await engine.reload(values["path"], 0, False)
+        commands = [call.args for call in engine.ipc.command.await_args_list]
+        self.assertIn(("set_property", "aid", 3), commands)
+        self.assertIn(("set_property", "sid", 5), commands)
+
     async def test_commands_and_properties_use_libmpv_without_ipc_socket(self):
         core = Mock()
         future = Future()
@@ -251,7 +272,11 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("fork", buffer.process_command)
         self.assertEqual(buffer.storage_directory, engine.storage.directory)
 
-    async def test_failure_notices_do_not_require_usb(self):
-        text = desktop_notice("Time shift unavailable – connect and configure USB storage")
+    async def test_failure_notices_use_local_storage_wording_directly(self):
+        ts = Timeshift(storage_provider=lambda: None)
+        ipc = SimpleNamespace(closed=False, command=AsyncMock(), get=AsyncMock())
+        text = await ts.action(ipc, "pause")
         self.assertNotIn("USB", text)
         self.assertIn("local storage", text)
+        ts_no_provider = Timeshift()
+        self.assertIsNone(ts_no_provider.storage())

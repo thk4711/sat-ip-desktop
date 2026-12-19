@@ -1,6 +1,6 @@
 """Broadcast language identities, independent of the GUI and appliance policy."""
 import re
-from PySide6.QtCore import QLocale
+from PySide6.QtCore import QCoreApplication, QLocale
 
 
 def normalize_language(value):
@@ -17,6 +17,15 @@ def normalize_language(value):
 def channel_languages(entry):
     # Pre-extension catalogues contained only channels with German audio.
     return set(entry.get("languages", ["deu"]))
+
+
+def language_name(code):
+    normalized = normalize_language(code)
+    if normalized == "und":
+        return QCoreApplication.translate("languages", "Unknown / unspecified")
+    language = QLocale.codeToLanguage(normalized)
+    return (QLocale.languageToString(language)
+            if language not in (QLocale.Language.C, QLocale.Language.AnyLanguage) else normalized)
 
 
 def language_counts(entries):
