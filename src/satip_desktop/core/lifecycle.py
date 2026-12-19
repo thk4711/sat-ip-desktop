@@ -1,11 +1,8 @@
 """Cancellation barriers for owned work that must finish before cleanup."""
 import asyncio
-from typing import TypeVar
-
-T = TypeVar("T")
 
 
-async def complete(future: asyncio.Future[T]) -> T:
+async def complete[T](future: asyncio.Future[T]) -> T:
     """Defer even repeated caller cancellation until the owned work is done.
 
     Cancelling a to_thread task cannot stop its thread. Keeping that task alive

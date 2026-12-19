@@ -1,4 +1,6 @@
 """Eligibility policy for free-to-air Tvheadend services."""
+from collections.abc import Collection
+from typing import Any
 
 from .audio import GERMAN
 
@@ -7,7 +9,11 @@ class BackendError(Exception):
     pass
 
 
-def candidate(service, streams, languages=GERMAN):
+def candidate(
+    service: dict[str, Any],
+    streams: list[dict[str, Any]],
+    languages: Collection[str] | None = GERMAN,
+) -> dict[str, Any] | None:
     # Fail closed for unknown/encrypted status; CA components independently exclude.
     if service.get("encrypted") is not False or not service.get("enabled") or service.get("caid"):
         return None

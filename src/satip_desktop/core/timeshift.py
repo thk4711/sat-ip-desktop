@@ -1,97 +1,66 @@
-"""USB-backed rolling time shifting and explicit playback-boundary policy."""
+"""Local-storage rolling time shifting and explicit playback-boundary policy."""
 import asyncio
-import math
+from collections.abc import Awaitable, Callable
 import logging
-import os
+import math
 from pathlib import Path
 import time
+from typing import Any
 
-from .state import boot_id, read_json
 from .errors import IPCError
 
-READY = Path("/run/satip-timeshift/storage.json")
-DIRECTORY = Path("/media/satip-timeshift/buffer")
 RESERVE = 1024**3
 
 
-def storage():
-    try:
-        info = READY.stat()
-        if info.st_uid != 0 or info.st_mode & 0o022:
-            return None
-        data = read_json(READY)
-        if (data.get("version") != 1 or data.get("boot_id") != boot_id()
-                or data.get("directory") != str(DIRECTORY)
-                or type(data.get("minutes")) is not int or not 0 <= data["minutes"] <= 120
-                or type(data.get("max_bytes")) is not int or not 1024**3 <= data["max_bytes"] < 2**63):
-            return None
-        # A stale marker cannot authorize writing to an ordinary root directory.
-        device = None
-        for line in Path("/proc/self/mountinfo").read_text().splitlines():
-            fields = line.split()
-            if fields[4] == str(DIRECTORY.parent):
-                index = fields.index("-")
-                if fields[index + 1] == "ext4" and "rw" in fields[5].split(","):
-                    device = fields[2]
-        sys = Path("/sys/dev/block") / str(device)
-        if not sys.exists() or "/usb" not in str(sys.resolve()):
-            return None
-        if device != data.get("device") or DIRECTORY.is_symlink():
-            return None
-        value = DIRECTORY.stat()
-        if f"{os.major(value.st_dev)}:{os.minor(value.st_dev)}" != device:
-            return None
-        space = os.statvfs(DIRECTORY)
-        if space.f_bavail * space.f_frsize < RESERVE:
-            return None
-        return data
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
-
-
-def ranges(value):
-    result = []
+def ranges(value: Any) -> list[tuple[float, float]]:
+    result: list[tuple[float, float]] = []
     if not isinstance(value, dict):
         return result
     for item in value.get("seekable-ranges", []):
         if not isinstance(item, dict):
             continue
         start, end = item.get("start"), item.get("end")
-        if (type(start) in (int, float) and type(end) in (int, float)
+        if (isinstance(start, (int, float)) and not isinstance(start, bool)
+                and isinstance(end, (int, float)) and not isinstance(end, bool)
                 and math.isfinite(start) and math.isfinite(end) and end > start):
-            result.append((start, end))
+            result.append((float(start), float(end)))
     return result
 
 
 class Timeshift:
-    def __init__(self, *, storage_provider=None, buffer_factory=None):
+    def __init__(
+        self,
+        *,
+        storage_provider: Callable[[], dict[str, Any] | None] | None = None,
+        buffer_factory: Callable[[], Any] | None = None,
+    ) -> None:
         self.storage_provider = storage_provider
         self.buffer_factory = buffer_factory
-        self.buffer = None
-        self.worker = None
-        self.active = False
-        self.config = None
-        self.paused = False
-        self.position = None
-        self.ranges = []
-        self.bytes = 0
-        self.seek_until = 0
-        self.failed_uuid = None
-        self.notice = ""
-        self.warning = ""
-        self.expiry_seconds = None
-        self.reload = None
-        self.boundary_notified = False
-        self.ready_identity = None
-        self.retry_after = None
-        self.retry_delay = 30
-        self.retry_deferred = False
-        self.resume_position = None
-        self.healthy_since = None
-        self.upstream = None
-        self.raw_failure_since = None
+        self.buffer: Any = None
+        self.worker: Any = None
+        self.active: bool = False
+        self.config: dict[str, Any] | None = None
+        self.paused: bool = False
+        self.position: float | None = None
+        self.ranges: list[tuple[float, float]] = []
+        self.bytes: int = 0
+        self.seek_until: float = 0.0
+        self.failed_uuid: str | None = None
+        self.notice: str = ""
+        self.warning: str = ""
+        self.expiry_seconds: int | None = None
+        self.reload: Callable[[str, float, bool], Awaitable[Any]] | None = None
+        self.boundary_notified: bool = False
+        self.ready_identity: tuple[Any, Any, Any] | None = None
+        self.retry_after: float | None = None
+        self.retry_delay: int = 30
+        self.retry_deferred: bool = False
+        self.resume_position: float | None = None
+        self.healthy_since: float | None = None
+        self.upstream: str | None = None
+        self.raw_failure_since: float | None = None
 
-    def capture_failed(self, config):
+    def capture_failed(self, config: dict[str, Any] | None) -> None:
         self.healthy_since = None
         if config:
             self.retry_deferred = True
@@ -99,17 +68,17 @@ class Timeshift:
             self.retry_after = time.monotonic() + self.retry_delay if self.retry_delay < 180 else None
             self.retry_delay = min(180, self.retry_delay * 2)
 
-    def storage(self):
-        return (self.storage_provider or storage)()
+    def storage(self) -> dict[str, Any] | None:
+        return self.storage_provider() if self.storage_provider is not None else None
 
-    def options(self):
+    def options(self) -> dict[str, str]:
         # Disk retention is owned by the segment writer, never mpv's append-only
         # cache. Keep live read-ahead and packet metadata bounded independently.
         return {"cache-on-disk": "no", "demuxer-max-bytes": "64MiB",
                 "demuxer-max-back-bytes": "32MiB", "demuxer-seekable-cache": "yes",
                 "rebase-start-time": "no"}
 
-    def clear(self):
+    def clear(self) -> None:
         self.active = False
         self.config = None
         self.paused = False
@@ -122,19 +91,25 @@ class Timeshift:
         self.expiry_seconds = None
         self.boundary_notified = False
 
-    async def close(self):
+    async def close(self) -> None:
         if self.buffer:
             await self.buffer.close()
         self.buffer = None
         self.clear()
 
-    async def shutdown(self):
+    async def shutdown(self) -> None:
         await self.close()
         if self.worker:
             await self.worker.close()
             self.worker = None
 
-    async def prepare(self, upstream, header, runtime, reload):
+    async def prepare(
+        self,
+        upstream: str,
+        header: str,
+        runtime: Path,
+        reload: Callable[[str, float, bool], Awaitable[Any]],
+    ) -> str:
         from .rolling import RollingBuffer
         await self.close()
         self.reload = reload
@@ -158,7 +133,8 @@ class Timeshift:
             # prebuffer path that just starved or lost its capture input.
             return upstream
         try:
-            self.buffer = self.buffer_factory() if self.buffer_factory is not None else RollingBuffer()
+            self.buffer = (self.buffer_factory() if self.buffer_factory is not None
+                           else RollingBuffer(storage_provider=self.storage_provider))
             if not await self.buffer.start(upstream, header, runtime):
                 await self.close()
                 return upstream
@@ -174,12 +150,12 @@ class Timeshift:
             await self.close()
             raise
 
-    def status(self):
+    def status(self) -> dict[str, Any]:
         delay = max(0, self.ranges[-1][1] - self.position) if self.ranges and self.position is not None and self.active else 0
         ram = self.buffer.ram_segments if self.buffer else []
         return {"enabled": self.active, "available": bool(self.config and self.buffer), "paused": self.paused,
-            "mode": "usb" if self.active else "ram" if self.buffer else "off",
-            "usb_writing": bool(self.buffer and self.buffer.disk_process and self.buffer.disk_process.returncode is None),
+            "mode": "disk" if self.active else "ram" if self.buffer else "off",
+            "disk_writing": bool(self.buffer and self.buffer.disk_process and self.buffer.disk_process.returncode is None),
             "ram_bytes": sum(s["bytes"] for s in ram),
             "ram_prebuffer_seconds": round(ram[-1]["end"] - ram[0]["start"], 1) if ram else 0,
             "behind_live_seconds": round(delay, 1),
@@ -189,7 +165,7 @@ class Timeshift:
             "bytes": self.bytes if self.active else 0, "notice": self.notice, "warning": self.warning,
             "position_expires_seconds": self.expiry_seconds, "rolling": bool(self.active and self.buffer)}
 
-    async def update(self, ipc, pid):
+    async def update(self, ipc: Any, pid: int) -> str | None:
         if not self.buffer:
             current = self.storage()
             identity = (current["boot_id"], current["uuid"], current["device"]) if current else None
@@ -201,7 +177,7 @@ class Timeshift:
                     self.retry_delay = 30
                     self.retry_deferred = False
                 self.ready_identity = identity
-                self.notice = ("USB storage available – enabling time shift" if self.retry_after is None else
+                self.notice = ("Local storage available – enabling time shift" if self.retry_after is None else
                                "Preparing time shift – press Pause again when TV resumes")
                 return "ready"
             if not identity:
@@ -255,15 +231,15 @@ class Timeshift:
                 self.retry_deferred = False
         else:
             self.healthy_since = None
-        if self.active and (not current or self.buffer.disk_error
+        if self.active and (not current or self.config is None or self.buffer.disk_error
                 or current["uuid"] != self.config["uuid"] or current["device"] != self.config["device"]):
-            self.failed_uuid = self.config["uuid"]
+            self.failed_uuid = self.config["uuid"] if self.config else None
             self.notice = (self.buffer.disk_error if current and self.buffer.disk_error else
-                           "USB time-shift storage unavailable – returning to live TV")
+                           "Local time-shift storage unavailable – returning to live TV")
             if self.buffer.disk_error:
-                logging.getLogger(__name__).warning("Time-shift USB copier failed: %s", self.buffer.disk_failure)
+                logging.getLogger(__name__).warning("Time-shift disk copier failed: %s", self.buffer.disk_failure)
             return "storage"
-        # Missing USB while watching live does not interrupt the RAM stream.
+        # Missing local storage while watching live does not interrupt the RAM stream.
         self.config = current
         await self.sample(ipc)
         if not self.active:
@@ -281,7 +257,7 @@ class Timeshift:
         self.warning = ""
         self.expiry_seconds = None
         segments = self.buffer.segments
-        if self.position is not None and len(segments) > 1:
+        if self.position is not None and self.config is not None and len(segments) > 1:
             duration = segments[-1]["end"] - segments[0]["start"]
             rate = self.bytes / duration if duration else 0
             capacity = max(0, (self.config["max_bytes"] - 32 * 1024**2) / rate) if rate else math.inf
@@ -298,7 +274,7 @@ class Timeshift:
                 self.warning = "Paused position will expire soon – resume or return to live"
         return None
 
-    async def sample(self, ipc):
+    async def sample(self, ipc: Any) -> None:
         self.paused = await ipc.get("pause") is True
         try:
             position = await ipc.get("time-pos")
@@ -320,14 +296,14 @@ class Timeshift:
         else:
             self.ranges = ranges(await ipc.get("demuxer-cache-state"))
 
-    async def jump(self, target, ipc, precise=False):
+    async def jump(self, target: float, ipc: Any, precise: bool = False) -> None:
         started = time.monotonic()
         if self.buffer and not self.buffer.live_reader:
             cached = ranges(await ipc.get("demuxer-cache-state"))
             local = target - self.buffer.origin
             if any(a <= local <= b for a, b in cached):
                 # Most remote scrubbing stays in this reader's packet cache.
-                # Do not restart demuxing/audio/the Pi decoder for every press.
+                # Do not restart demuxing/audio/the decoder for every press.
                 await ipc.command("seek", local, "absolute+exact" if precise else "absolute+keyframes")
                 await self.wait_seek(ipc)
                 await self.sample(ipc)
@@ -343,6 +319,7 @@ class Timeshift:
             await self.buffer.disconnect()
             # The relay is continuous/non-seekable. Start at this keyframe,
             # rather than requesting an unsupported demuxer startup seek.
+            assert self.reload is not None
             await self.reload(path, 0, self.paused)
             reloaded = time.monotonic()
             deadline = time.monotonic() + 4
@@ -380,13 +357,13 @@ class Timeshift:
         self.position = target
         self.seek_until = time.monotonic() + 8
 
-    async def wait_seek(self, ipc):
+    async def wait_seek(self, ipc: Any) -> None:
         deadline = time.monotonic() + 3
         await asyncio.sleep(.05)
         while time.monotonic() < deadline and await ipc.get("seeking") is True:
             await asyncio.sleep(.05)
 
-    async def action(self, ipc, action, target=None):
+    async def action(self, ipc: Any, action: str, target: float | None = None) -> str:
         if action == "live" and not self.buffer and not self.active:
             return "Live"
         if not self.config and action != "live":
@@ -396,7 +373,7 @@ class Timeshift:
                 self.retry_after = time.monotonic()
                 self.retry_deferred = False
                 return "Preparing time shift – press Pause again when TV resumes"
-            return "Time shift unavailable – connect and configure USB storage"
+            return "Time shift unavailable – check local storage and free space"
         if not self.active and action not in ("pause", "live"):
             return "Time shift inactive – press the time-shift button first"
         await self.sample(ipc)
@@ -410,7 +387,7 @@ class Timeshift:
                 # RAM segments; neither mpv nor the tuner is reloaded.
                 current = self.storage()
                 if not current or self.position is None:
-                    return "Time shift unavailable – connect and configure USB storage"
+                    return "Time shift unavailable – check local storage and free space"
                 self.config = current
                 await ipc.command("set_property", "pause", True)
                 self.paused = True
@@ -425,7 +402,7 @@ class Timeshift:
                     self.buffer.live_paused = False
                     self.resume_position = None
                     await ipc.command("set_property", "pause", False)
-                    self.notice = "USB time shift could not start – live TV continues"
+                    self.notice = "Local time shift could not start – live TV continues"
                     return self.notice
                 except BaseException:
                     self.paused = False
@@ -437,6 +414,8 @@ class Timeshift:
             else:
                 if self.paused and self.buffer and (self.buffer.live_reader or self.resume_position is not None):
                     target = self.resume_position if self.resume_position is not None else self.position
+                    if target is None:
+                        return "Building time-shift buffer – no seek range available yet"
                     try:
                         await self.jump(target, ipc, precise=True)
                     except IPCError as error:
@@ -457,6 +436,7 @@ class Timeshift:
                 await ipc.command("set_property", "pause", False)
                 self.resume_position = None
                 path = self.buffer.live()
+                assert self.reload is not None
                 await self.reload(path, 0, False)
                 self.seek_until = time.monotonic() + 8
                 return "Live"

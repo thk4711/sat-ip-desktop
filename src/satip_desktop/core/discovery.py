@@ -8,6 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from typing import Any
 
 DEVICE = "urn:ses-com:device:SatIPServer:1"
 MAX_DESCRIPTION = 65536
@@ -15,7 +16,7 @@ _PATH_RE = re.compile(r"/[A-Za-z0-9_./-]+")
 _HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
-def is_private_lan_ip(value, *, ipv4_only=False):
+def is_private_lan_ip(value: str, *, ipv4_only: bool = False) -> bool:
     """Return True when value is a private LAN IP literal, excluding loopback/link-local/etc."""
     try:
         ip = ipaddress.IPv4Address(value) if ipv4_only else ipaddress.ip_address(value)
@@ -27,7 +28,7 @@ def is_private_lan_ip(value, *, ipv4_only=False):
             and not ip.is_unspecified and not ip.is_multicast and not ip.is_reserved)
 
 
-def is_valid_lan_hostname(value):
+def is_valid_lan_hostname(value: Any) -> bool:
     """Return True for a non-localhost DNS hostname that is not an IP literal."""
     if not isinstance(value, str) or not value or len(value) > 253:
         return False
@@ -47,11 +48,11 @@ def is_valid_lan_hostname(value):
     return all(_HOST_LABEL_RE.fullmatch(label) for label in host.split("."))
 
 
-def validate_description_path(path):
+def validate_description_path(path: str) -> bool:
     return bool(_PATH_RE.fullmatch(path)) and ".." not in path
 
 
-def description_url(value):
+def description_url(value: Any) -> str:
     if not isinstance(value, str) or len(value) > 512:
         raise ValueError("Invalid SAT-IP description URL")
     if ("\\" in value or "?" in value or "#" in value
@@ -73,19 +74,20 @@ def description_url(value):
     return urllib.parse.urlunsplit(("http", host + (f":{port}" if port != 80 else ""), address.path, "", ""))
 
 
-def server_identity(value):
+def server_identity(value: Any) -> str:
     if not isinstance(value, str) or not value.startswith("uuid:"):
         raise ValueError("Missing SAT-IP server identity")
     return "uuid:" + str(uuid.UUID(value[5:]))
 
 
-def parse_description(content, url):
+def parse_description(content: bytes, url: str) -> dict[str, Any]:
     # Lazy import also keeps the root supervisor independent of XML packages.
     from xml.parsers import expat
     if len(content) > MAX_DESCRIPTION:
         raise ValueError("SAT-IP description is too large")
     parser = expat.ParserCreate(namespace_separator="|")
-    stack, fields = [], {}
+    stack: list[str] = []
+    fields: dict[str, str] = {}
     def start(name, attrs):
         stack.append(name.split("|")[-1])
         if len(stack) > 16:
@@ -120,7 +122,7 @@ def parse_description(content, url):
             "capabilities": capabilities[:128], "tuners": satellite}
 
 
-def describe(url):
+def describe(url: str) -> dict[str, Any]:
     url = description_url(url)
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
@@ -143,7 +145,7 @@ def describe(url):
         raise ValueError("Server description is unreachable; check its address and port") from None
 
 
-def interfaces():
+def interfaces() -> list[tuple[str, str]]:
     result = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for _, name in socket.if_nameindex():
@@ -158,9 +160,9 @@ def interfaces():
     return result[:8]
 
 
-def local_targets(available):
+def local_targets(available: list[tuple[str, str]]) -> list[str]:
     """Bound fallback discovery to directly attached home subnets, at most 254 hosts."""
-    targets = set()
+    targets: set[str] = set()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for name, address in available:
             try:

@@ -2,6 +2,6 @@
 
 
 class IPCError(Exception):
-    def __init__(self, message, *, reason="ipc_error"):
+    def __init__(self, message: str, *, reason: str = "ipc_error") -> None:
         super().__init__(message)
         self.reason = reason

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from urllib.request import build_opener, ProxyHandler
 
-from satip_desktop.core.rolling import capture, copy_usb
+from satip_desktop.core.rolling import capture, copy_disk
 from .resources import ffmpeg_binary
 from .stream import NoRedirect
 from .timeshift_storage import LocalStorage
@@ -15,16 +15,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--storage", required=True, type=Path)
     parser.add_argument("--budget", required=True, type=int)
-    parser.add_argument("--usb", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--disk", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("arguments", nargs="+")
     args = parser.parse_args()
     values = args.arguments
-    if args.usb:
+    if args.disk:
         storage = LocalStorage(args.storage, args.budget)
         storage.prepare()
         position = json.loads(sys.stdin.buffer.read())
-        copy_usb(Path(values[0]), Path(values[1]), Path(values[2]), Path(values[3]),
-                 int(values[4]), position, storage_provider=storage, storage_directory=storage.directory)
+        copy_disk(Path(values[0]), Path(values[1]), Path(values[2]), Path(values[3]),
+                  int(values[4]), position, storage_provider=storage, storage_directory=storage.directory)
     else:
         ffmpeg = ffmpeg_binary()
         if ffmpeg is None:

@@ -1,4 +1,4 @@
-"""Explicit local MPEG-TS fixture server; never accesses a tuner or Pi backend."""
+"""Explicit local MPEG-TS fixture server; never accesses a tuner or backend."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading

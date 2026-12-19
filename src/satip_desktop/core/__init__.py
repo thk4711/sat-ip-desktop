@@ -1,1 +1,1 @@
-"""Self-contained playback helpers adapted from the MIT-licensed Pi receiver."""
+"""Self-contained SAT-IP playback, discovery and time-shifting helpers."""
