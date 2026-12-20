@@ -33,7 +33,7 @@ class ReleaseTests(unittest.TestCase):
         from satip_desktop import __version__
         version, image, tag = VERSION['identifiers'](ROOT)
         self.assertEqual(version, __version__)
-        self.assertEqual(image, 'SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage')
+        self.assertEqual(image, 'SAT-IP-Desktop-0.1.0-x86_64.AppImage')
         self.assertEqual(tag, 'v' + version)
 
     def test_bad_version_cannot_become_a_filename(self):
@@ -45,12 +45,14 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unsupported'):
                 VERSION['identifiers'](root)
 
-    def test_release_is_manual_reviewed_draft_with_scoped_write_permission(self):
+    def test_release_is_manual_reviewed_with_scoped_write_permission(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
         self.assertIn('workflow_dispatch:', workflow)
         self.assertNotIn('  push:', workflow)
         self.assertIn('inputs.licence_reviewed', workflow)
-        self.assertIn('--draft --prerelease', workflow)
+        self.assertIn('--verify-tag', workflow)
+        self.assertNotIn('--draft', workflow)
+        self.assertNotIn('--prerelease', workflow)
         self.assertIn('--checkout "$PWD" --release', workflow)
         self.assertIn('validation/check-appimage.sh', workflow)
         self.assertEqual(workflow.count('contents: write'), 1)

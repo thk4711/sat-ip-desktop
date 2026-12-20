@@ -3,7 +3,7 @@
 Watch live satellite TV on your Linux computer using a SAT-IP tuner on your
 network. The AppImage includes everything needed for TV setup and playback.
 
-**Status: initial prerelease.** Tested by the maintainer on **Debian 14, native
+**Status: initial 0.1.0 release.** Tested by the maintainer on **Debian 14, native
 Wayland, with a Digibit Twin SAT-IP receiver**; other configurations are not yet
 qualified (see [validation](validation/README.md)). Prebuilt AppImage pipelines
 target **Linux x86-64** (**glibc 2.36+**, Debian 12 baseline) and **Linux ARM64**
@@ -21,8 +21,8 @@ Releases into the same directory, then run:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-chmod +x SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
-./SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
+chmod +x SAT-IP-Desktop-0.1.0-x86_64.AppImage
+./SAT-IP-Desktop-0.1.0-x86_64.AppImage
 ```
 
 The other assets contain dependency licences and corresponding sources; keep
@@ -30,13 +30,13 @@ them available alongside the binary when redistributing it.
 
 The build command produces this artifact:
 
-`dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`
+`dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage`
 
 If your file manager asks, allow the file to run as a program, then open it.
 From a terminal:
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
+dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage
 ```
 
 If FUSE is unavailable, add `--appimage-extract-and-run` when launching.
@@ -48,7 +48,7 @@ Portal integration remains enabled, and other warnings/errors remain visible.
 For unfiltered Qt diagnostics, launch with `SATIP_DESKTOP_VERBOSE_QT=1`:
 
 ```sh
-SATIP_DESKTOP_VERBOSE_QT=1 dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
+SATIP_DESKTOP_VERBOSE_QT=1 dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage
 ```
 
 ### Application icon and desktop launcher
@@ -57,7 +57,7 @@ The app includes its own TV icon for the window and X11 taskbar. For an
 application-menu launcher and reliable Wayland taskbar matching, optionally run:
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --install-desktop-entry
+dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage --install-desktop-entry
 ```
 
 Add `--appimage-extract-and-run` before `--install-desktop-entry` if FUSE is
@@ -287,7 +287,7 @@ bash packaging/build-appimage.sh
 ```
 
 Docker supplies the compiler and TV backend; no host installation of them is
-needed. Output is `dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`
+needed. Output is `dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage`
 alongside its `.AppImage.zsync` delta file. For Linux ARM64 (`aarch64`) AppImages
 or Flatpak bundles:
 
@@ -443,5 +443,5 @@ validation for requirements and limits.
 See [the release procedure](packaging/README.md#github-release). Ordinary pushes
 run checks but do not upload binaries. The manually dispatched release workflow
 builds a clean version tag, verifies the licence/source assets, runs isolated
-playback checks, and creates only a draft prerelease after explicit licence
+playback checks, and publishes the GitHub release after explicit licence
 review acknowledgement.

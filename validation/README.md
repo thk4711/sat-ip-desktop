@@ -16,7 +16,7 @@ desktop portability.
 This report covers one hardware/desktop combination and is not an independently
 reproduced result or a per-case test log. Do not infer qualification of other
 configurations. Retest the final release AppImage and record its
-checksum/source identity before publishing a release draft. The physical
+checksum/source identity before publishing a release. The physical
 checklist below defines the regression scope.
 
 ## Source checks
@@ -93,9 +93,9 @@ Build using [packaging](../packaging/README.md). Verify `SHA256SUMS` and compare
 to that source.
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-runtime
-dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-backend
-bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage /tmp/satip-desktop-demo.ts
+dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage --appimage-extract-and-run --check-runtime
+dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage --appimage-extract-and-run --check-backend
+bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage /tmp/satip-desktop-demo.ts
 ```
 
 The runtime check loads bundled dependencies. Backend checks use a temporary

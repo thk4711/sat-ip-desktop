@@ -1,4 +1,4 @@
-# SAT-IP Desktop — initial prerelease
+# SAT-IP Desktop 0.1.0
 
 Live free-to-air DVB-S/S2 satellite TV through a network SAT-IP receiver, with
 native Qt setup, multi-satellite support, channel favourites, multilingual audio
@@ -10,8 +10,7 @@ and restore, and English/German interface translations.
 
 The maintainer reports that the AppImage passed acceptance testing on
 **Debian 14, native Wayland, with a commercial Digibit Twin SAT-IP receiver**.
-Retest the final release AppImage before publishing the draft. Other
-distributions, graphics stacks, receivers and ARM64/Flatpak builds remain
+Other distributions, graphics stacks, receivers and ARM64/Flatpak builds remain
 unqualified.
 
 ## Requirements and installation
@@ -30,7 +29,7 @@ unqualified.
 
 ## Limitations
 
-This is a prerelease. Radio, UHD/HEVC, encrypted channels and macOS/Windows are
+Radio, UHD/HEVC, encrypted channels and macOS/Windows are
 not supported. The x86-64 AppImage uses a Debian 12 baseline (glibc 2.36) and
 the ARM64 AppImage uses a Debian 13 baseline (glibc 2.41); building with Docker
 does not change those glibc runtime requirements. Byte-identical reproducibility

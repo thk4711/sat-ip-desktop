@@ -40,9 +40,9 @@
     <display_length compare="ge">640</display_length>
   </recommends>
   <releases>
-    <release version="0.1.0rc1" date="2026-12-19" type="development">
+    <release version="0.1.0" date="2026-12-20" type="stable">
       <description>
-        <p>Initial prerelease with SAT-IP setup, local time shifting, TV Guide, English/German i18n and Flatpak/ARM64 support.</p>
+        <p>Initial 0.1.0 release with SAT-IP setup, local time shifting, TV Guide, English/German i18n and Flatpak/ARM64 support.</p>
       </description>
     </release>
   </releases>

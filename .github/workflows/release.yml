@@ -1,9 +1,9 @@
-name: Draft AppImage release
+name: AppImage release
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to build (for example v0.1.0rc1)
+        description: Existing version tag to build (for example v0.1.0)
         required: true
         type: string
       licence_reviewed:
@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: draft-release-${{ inputs.tag }}
+  group: release-${{ inputs.tag }}
   cancel-in-progress: false
 jobs:
   build:
@@ -63,7 +63,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           bash scripts/make-demo.sh "$RUNNER_TEMP/desktop-demo.ts"
           bash validation/check-appimage.sh "${{ matrix.out }}/$(python3 packaging/version.py --appimage --arch "${{ matrix.arch }}")" "$RUNNER_TEMP/desktop-demo.ts"
-      - name: Retain complete release assets for the draft job
+      - name: Retain complete release assets for the release job
         uses: actions/upload-artifact@v4
         with:
           name: complete-appimage-release-${{ matrix.arch }}
@@ -81,7 +81,7 @@ jobs:
             ${{ matrix.out }}/THIRD_PARTY.md
           if-no-files-found: error
           retention-days: 7
-  draft:
+  release:
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -114,11 +114,11 @@ jobs:
           cp "$RUNNER_TEMP"/release-assets-aarch64/BUILD-PACKAGES.txt "$RUNNER_TEMP/release-upload/BUILD-PACKAGES-aarch64.txt"
           cp "$RUNNER_TEMP"/release-assets-aarch64/requirements-appimage.txt "$RUNNER_TEMP/release-upload/requirements-appimage-aarch64.txt"
           (cd "$RUNNER_TEMP/release-upload" && rm -f SHA256SUMS && sha256sum * > SHA256SUMS)
-      - name: Create draft prerelease (never publish automatically)
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/release-upload/* --verify-tag --draft --prerelease \
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/release-upload/* --verify-tag \
             --title "SAT-IP Desktop $(python3 packaging/version.py --version)" \
             --notes-file doc/release-notes.md

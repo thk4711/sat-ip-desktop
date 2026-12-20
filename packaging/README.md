@@ -103,8 +103,8 @@ outputs; only use artifacts from a successful build and verify their checksums:
 (cd dist/appimage && sha256sum -c SHA256SUMS)
 ```
 
-The outputs are `SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage`,
-`SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage.zsync`, `SHA256SUMS`,
+The outputs are `SAT-IP-Desktop-0.1.0-x86_64.AppImage`,
+`SAT-IP-Desktop-0.1.0-x86_64.AppImage.zsync`, `SHA256SUMS`,
 `source-manifest.json`, `BUILD-PACKAGES.txt`, `requirements-appimage.txt` and
 `desktop-build-sources.tar.gz`, plus `third-party-sources.tar.gz`,
 `dependency-sources.json`, `LICENSES.tar.gz` and `THIRD_PARTY.md`. Both `build/`
@@ -197,8 +197,8 @@ PYTHON=.venv/bin/python bash scripts/check.sh
 ```
 
 This runs the offscreen unit tests, translation checks, `ruff`, `mypy` and
-Python package build, producing `dist/satip_desktop-0.1.0rc1-py3-none-any.whl`
-and `dist/satip_desktop-0.1.0rc1.tar.gz`. To build only those packages:
+Python package build, producing `dist/satip_desktop-0.1.0-py3-none-any.whl`
+and `dist/satip_desktop-0.1.0.tar.gz`. To build only those packages:
 
 ```sh
 .venv/bin/python -m build
@@ -263,8 +263,8 @@ launch; differing existing files are preserved. See the main README
 for installation and removal instructions.
 
 ```sh
-dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-runtime
-dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-backend
+dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage --appimage-extract-and-run --check-runtime
+dist/appimage/SAT-IP-Desktop-0.1.0-x86_64.AppImage --appimage-extract-and-run --check-backend
 ```
 
 The second command starts/authenticates/stops the **bundled** backend using a
@@ -276,7 +276,7 @@ also be tested on target machines.
 
 ## Current distribution limitations
 
-This is an **initial prerelease candidate**. The maintainer reports successful
+This is the **0.1.0 initial release**. The maintainer reports successful
 AppImage testing on Debian 14/Wayland with a Digibit Twin; other distributions,
 desktop environments, receivers and ARM64/Flatpak artifacts are not yet qualified.
 
@@ -297,24 +297,21 @@ acceptance.
 
 ## GitHub release
 
-1. Review `THIRD_PARTY.md`, commit the intended source changes and run
+1. Review `THIRD_PARTY.md`, run the physical/Wayland regression checks on a
+   clean build of the intended commit, commit the source changes and run
    `PYTHON=.venv/bin/python bash scripts/check.sh`. Confirm the public commit
    metadata and files contain only what you intend to publish.
 2. Create/push the version tag printed by `python3 packaging/version.py --tag`
-   (`v0.1.0rc1`), after configuring the intended GitHub remote. Push
+   (`v0.1.0`), after configuring the intended GitHub remote. Push
    the workflow to the default branch as well so it can be dispatched.
-3. In GitHub Actions, run **Draft AppImage release**, selecting that existing
+3. In GitHub Actions, run **AppImage release**, selecting that existing
    tag. Acknowledge licence review only after the maintainer review is complete.
-   The workflow never runs from arbitrary pushes/tags and never automatically
-   makes the release public.
+   The workflow never runs from arbitrary pushes/tags.
 4. It builds the tagged source, checks that its source manifest matches the
    clean commit, collects/verifies licence/source assets, runs clean-runtime
-   synthetic playback/backend/time-shift checks, and creates a draft prerelease.
-5. Download the draft’s complete asset set, check `SHA256SUMS`, and repeat the
-   physical/Wayland regression checks on the final AppImage. Record the result
-   against its checksum. Adjust the draft notes to describe this final test.
-6. Publish the draft only when the review and regression results are acceptable.
-   Keep **both source archives and licence assets attached** for as long as the
+   synthetic playback/backend/time-shift checks, and publishes the GitHub
+   release with the complete asset set and `SHA256SUMS`.
+5. Keep **both source archives and licence assets attached** for as long as the
    binary is distributed. Do not attach AppImages to Git commits.
 
 Local builds are also checked with:

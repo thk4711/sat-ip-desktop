@@ -117,8 +117,9 @@ Flatpak module.
 
 ## Maintainer review before publishing
 
-The release workflow requires an explicit review acknowledgement and creates
-only a **draft prerelease**. Before making that draft public:
+The release workflow requires an explicit review acknowledgement and publishes
+the GitHub release once all checks pass. Complete this review before dispatching
+the release workflow:
 
 1. Confirm copyright ownership and retain any required upstream MIT notices for
    all original or adapted code.
