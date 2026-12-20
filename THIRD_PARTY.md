@@ -86,9 +86,8 @@ responsibility; do not replace the host graphics drivers inside the package.
 The release workflow requires an explicit review acknowledgement and creates
 only a **draft prerelease**. Before making that draft public:
 
-1. Confirm copyright ownership/permission for original code and retain upstream
-   MIT notices for the helpers adapted from the Pi receiver. The generic project
-   copyright is not a substitute for an omitted upstream notice.
+1. Confirm copyright ownership and retain any required upstream MIT notices for
+   all original or adapted code.
 2. Review the actual bundled Debian and Qt notices, including GPL-only libraries,
    embedded third-party code, source/build coverage and LGPL replacement rights.
    MIT application source can remain MIT, but redistribution of a linked

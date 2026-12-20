@@ -1,24 +1,23 @@
 # Validation procedures and current limits
 
-SAT-IP Desktop is being prepared for an initial prerelease. Automated tests
-alone do not establish physical reception, audible sound or desktop portability.
+Automated tests alone do not establish physical reception, audible sound or
+desktop portability.
 
 ## User-reported physical acceptance
 
 | Item | Reported result |
 |---|---|
-| Artifact | AppImage, tested before the release-preparation changes |
+| Artifact | x86-64 AppImage |
 | Operating system | Debian 14 |
 | Desktop session | Native Wayland |
 | SAT-IP receiver | Commercial Digibit Twin |
-| Outcome | Maintainer reports all their tests passed |
+| Outcome | Maintainer reports all tests passed |
 
-This report establishes a successfully tested hardware/desktop combination.
-It is not an independently reproduced result, nor a per-case test log. The
-artifact checksum, exact Debian build, compositor/GPU and individual acceptance
-cases were not supplied. Do not infer qualification of other configurations.
-Retest the final release AppImage and record its checksum/source identity before
-publishing the draft. The physical checklist below remains the regression scope.
+This report covers one hardware/desktop combination and is not an independently
+reproduced result or a per-case test log. Do not infer qualification of other
+configurations. Retest the final release AppImage and record its
+checksum/source identity before publishing a release draft. The physical
+checklist below defines the regression scope.
 
 ## Source checks
 
@@ -26,15 +25,17 @@ From the repository root after installing development dependencies:
 
 ```sh
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m ruff check src tests packaging validation
+.venv/bin/python scripts/translations.py check
+.venv/bin/python -m ruff check src tests packaging validation scripts/translations.py
+.venv/bin/python -m mypy
 PYTHON=.venv/bin/python bash scripts/check.sh
 ```
 
-Install `build` and `ruff` before using `scripts/check.sh`; it also builds wheel
-and source archives. Tests use fakes and temporary profiles, never a physical
-tuner or actual Tvheadend. Offscreen GUI tests cannot establish compositor/OpenGL
-rendering. Desktop services use fake D-Bus calls. CI additionally runs synthetic
-Qt/libmpv playback under Xvfb.
+Install `build`, `ruff` and `mypy` before using `scripts/check.sh`; it also
+builds wheel and source archives. Tests use fakes and temporary profiles, never
+a physical tuner or actual Tvheadend. Offscreen GUI tests cannot establish
+compositor/OpenGL rendering. Desktop services use fake D-Bus calls. CI
+additionally runs synthetic Qt/libmpv playback under Xvfb.
 
 ## Tuner-free integration checks
 
@@ -42,9 +43,9 @@ Install FFmpeg for checkout tests and generate a fixture; the script refuses
 to overwrite an existing file:
 
 ```sh
-bash scripts/make-demo.sh /tmp/opencode/satip-desktop-demo.ts
-.venv/bin/python validation/smoke_playback.py /tmp/opencode/satip-desktop-demo.ts --null-audio --check-epg
-.venv/bin/python validation/smoke_timeshift.py /tmp/opencode/satip-desktop-demo.ts --qt-player --startup-jitter
+bash scripts/make-demo.sh /tmp/satip-desktop-demo.ts
+.venv/bin/python validation/smoke_playback.py /tmp/satip-desktop-demo.ts --null-audio --check-epg
+.venv/bin/python validation/smoke_timeshift.py /tmp/satip-desktop-demo.ts --qt-player --startup-jitter
 ```
 
 `smoke_playback.py` needs a working display/OpenGL session. It checks advancing
@@ -67,8 +68,8 @@ the default fixture is not a multilingual qualification.
 ## UI and desktop checks
 
 ```sh
-QT_QPA_PLATFORM=wayland .venv/bin/python validation/check_preferences.py /tmp/opencode/preferences-wayland
-QT_QPA_PLATFORM=wayland .venv/bin/python validation/check_gui_redesign.py /tmp/opencode/satip-desktop-demo.ts /tmp/opencode/gui-wayland
+QT_QPA_PLATFORM=wayland .venv/bin/python validation/check_preferences.py /tmp/satip-preferences-wayland
+QT_QPA_PLATFORM=wayland .venv/bin/python validation/check_gui.py /tmp/satip-desktop-demo.ts /tmp/satip-gui-wayland
 .venv/bin/python validation/check_theme.py
 ```
 
@@ -89,12 +90,12 @@ optional integrations on every desktop.
 
 Build using [packaging](../packaging/README.md). Verify `SHA256SUMS` and compare
 `source-manifest.json` with the intended checkout before attributing results
-to that source. Old artifact directories/shared versions are not a source match.
+to that source.
 
 ```sh
 dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-runtime
 dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage --appimage-extract-and-run --check-backend
-bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage /tmp/opencode/satip-desktop-demo.ts
+bash validation/check-appimage.sh dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage /tmp/satip-desktop-demo.ts
 ```
 
 The runtime check loads bundled dependencies. Backend checks use a temporary
@@ -117,7 +118,7 @@ export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export LD_LIBRARY_PATH="$root/usr/lib:$PYTHONPATH/PySide6/Qt/lib"
 export QT_PLUGIN_PATH="$PYTHONPATH/PySide6/Qt/plugins"
 export QT_QPA_PLATFORMTHEME=xdgdesktopportal QT_QPA_FONTDIR="$root/usr/share/fonts"
-QT_QPA_PLATFORM=wayland "$root/usr/bin/python3.13" validation/check_preferences.py /tmp/opencode/preferences-packaged
+QT_QPA_PLATFORM=wayland "$root/usr/bin/python3.13" validation/check_preferences.py /tmp/satip-preferences-packaged
 ```
 
 ## Physical acceptance scope
@@ -135,7 +136,7 @@ Acceptance covers:
   Escape/Tab focus, narrow controls, themes and desktop integration.
 - Seeking both directions, paused frame updates, resume/LIVE, expired history,
   full/readonly/lost storage and long sessions.
-- EPG rollover/cache/unavailability and rapid channel switching.
+- EPG rollover/cache/unavailability, TV Guide and rapid channel switching.
 - Preferences safety, approved interruptions, failed setup, malformed-profile
   protection and retained settings after artifact replacement.
 - Network/stream/backend failures, bounded shutdown, owned-process cleanup and
@@ -143,6 +144,6 @@ Acceptance covers:
 - Clean-desktop FUSE/extraction/file-manager launch and launcher integration
   without separately installed app dependencies on each declared distribution.
 
-macOS/Windows and other architectures are not qualified. Functional checks do
-not establish complete corresponding-source collection or distribution licence
-compliance; see packaging for those current limitations.
+macOS/Windows and ARM64/Flatpak artifacts are not physically qualified.
+Functional checks do not establish complete corresponding-source collection or
+distribution licence compliance; see packaging for those limitations.

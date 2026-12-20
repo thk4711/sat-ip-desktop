@@ -5,11 +5,12 @@ network. The AppImage includes everything needed for TV setup and playback.
 
 **Status: initial prerelease.** Tested by the maintainer on **Debian 14, native
 Wayland, with a Digibit Twin SAT-IP receiver**; other configurations are not yet
-qualified (see [validation](validation/README.md)). Requires **Linux x86-64**
-with **glibc 2.36 or newer** (Debian 12 baseline) and a working desktop
-graphics/audio stack. Reception supports free-to-air DVB-S/S2 HD/SD channels
-across the bundled satellite scan tables (defaulting to Astra 19.2°E, with
-per-DiSEqC-input satellite selection) in any audio language.
+qualified (see [validation](validation/README.md)). Prebuilt AppImage pipelines
+target **Linux x86-64** (**glibc 2.36+**, Debian 12 baseline) and **Linux ARM64**
+(**glibc 2.41+**, Debian 13 baseline), alongside a Flatpak manifest, requiring a
+working desktop graphics and audio stack. Reception supports free-to-air
+DVB-S/S2 HD/SD channels across the bundled satellite scan tables (defaulting to
+Astra 19.2°E, with per-DiSEqC-input satellite selection) in any audio language.
 Scan first, choose one or more discovered audio languages (or all languages),
 then arrange your favourites.
 
@@ -33,7 +34,6 @@ The build command produces this artifact:
 
 If your file manager asks, allow the file to run as a program, then open it.
 From a terminal:
-
 
 ```sh
 dist/appimage/SAT-IP-Desktop-0.1.0-rc1-x86_64.AppImage
@@ -76,7 +76,6 @@ custom `$XDG_DATA_HOME`). Preferences and channel data are unaffected.
 
 ## First-time TV setup
 
-
 **Set Up TV** opens automatically on first launch. Complete each step before
 continuing; Back keeps your draft choices.
 
@@ -103,9 +102,9 @@ continuing; Back keeps your draft choices.
 
 The selected tuner, per-input satellites, audio languages, playback options and
 favourite order are remembered across restarts. Reopening **Preferences** from
-the main menu opens your saved favourites when available. Its pages are
-**Tuner**, **Channels**, **Languages**, **Playback**, **Time shifting** and
-**Logos**.
+the main menu opens a modeless window on your saved favourites when available.
+Its pages are **Tuner**, **Channels**, **Languages**, **Playback**,
+**Time shifting** and **Logos**.
 Use **Export…** and **Import…** on **Channels** to back up or restore your
 favourites and portable settings as credential-free JSON.
 The main action stays at the bottom right. **Search** discovers tuners;
@@ -121,9 +120,7 @@ Changing languages filters the saved scan catalogue without another search and
 never removes existing favourites. Language settings are saved independently of
 favourites; saving does not interrupt playback or discard time-shift history.
 New playback preferences apply on the next channel change or restart.
-Older profiles retain German as their default preference. Their old scan catalogue
-contains only German-audio channels; search again to discover the other languages.
-After saving, the previously selected channel is retained if it is still a
+After saving, the currently selected channel is retained if it is still a
 favourite; otherwise the first favourite is selected.
 
 ## Watching TV
@@ -153,13 +150,13 @@ GNOME symbolic icons follow the desktop palette and do not require an icon theme
 
 Open **Preferences** from the main menu, or press **Ctrl+,**.
 
-Preferences can be opened while watching, including when paused.
+Preferences opens as a modeless window while watching, including when paused.
 Opening or cancelling Preferences does not reload TV or discard the buffer.
 Editing and saving favourites preserves playback when the current channel remains
 in the lineup. Connecting to a tuner, changing the satellite input or searching
 for channels asks before stopping TV and discarding history. After an approved
-operation, closing Preferences resumes live TV; failed tuner setup is reported rather
-than pretending playback can resume safely.
+operation, closing Preferences resumes live TV; failed tuner setup is reported
+and playback does not resume automatically.
 
 A single line below the picture shows the current programme title and scheduled
 start/end times in your desktop's local timezone. Hover anywhere on the line
@@ -178,10 +175,10 @@ This does not reload the picture or retune the channel.
 
 ### Local time shifting
 
-Time shifting is enabled by default and uses your computer's local storage;
-no USB drive, formatting or administrator permissions are needed. Open
-**Preferences** from the main menu, then **Time shifting** while watching, where you can disable it or
-change the history limit from **1 to 64 GiB**. The default is **4 GiB**.
+Time shifting is enabled by default and uses your computer's local storage
+without administrator permissions. Open **Preferences** from the main menu,
+then **Time shifting** while watching, where you can disable it or change the
+history limit from **1 to 64 GiB**. The default is **4 GiB**.
 Choose **Save** to apply your preferences without closing
 Preferences. Saving does not interrupt the current programme: changes apply on the next
 channel change or app restart. Closing asks before discarding unsaved changes.
@@ -215,7 +212,7 @@ to live TV without repeated timed retunes. Restart playback after correcting
 an unavailable buffer. Unfamiliar files are not removed during cleanup.
 If Pause is unavailable, a persistent message in the playback controls explains
 why. An existing application cache parent may have normal/shared permissions;
-the dedicated history folder is still private (0700), without changing other
+the dedicated history folder is private (0700), without changing other
 cache files or their permissions.
 
 The prebuffer requires verified writable tmpfs with at least 128 MiB free,
@@ -277,9 +274,7 @@ again from **Preferences → Channels**.
 ## Developer documentation
 
 See [current architecture](doc/architecture.md), [packaging](packaging/README.md)
-and [validation procedures and limits](validation/README.md). Older artifacts
-in other `dist/` directories may not match this checkout; compare source manifests
-before attributing packaged results to the current source.
+and [validation procedures and limits](validation/README.md).
 
 ## Build the standalone AppImage
 
@@ -301,7 +296,7 @@ bash packaging/build-appimage.sh --arch aarch64
 bash packaging/build-flatpak.sh
 ```
 
-To preserve earlier builds, supply a separate output directory:
+To keep separate builds side by side, supply an explicit output directory:
 
 ```sh
 bash packaging/build-appimage.sh /absolute/path/to/output
@@ -313,7 +308,7 @@ does not change the artifact's runtime requirement (glibc 2.36+ on x86-64, glibc
 
 ## Run from a checkout
 
-Use Linux x86-64 with Python 3.13+, a working desktop OpenGL driver and libmpv
+Use Linux x86-64 or ARM64 with Python 3.13+, a working desktop OpenGL driver and libmpv
 with the render API. On Debian-like systems the native library is typically
 provided by `libmpv2`; the package name varies by distribution. The AppImage bundles its fonts.
 
@@ -328,23 +323,20 @@ python3 -m venv .venv
 Alternatively, `bash scripts/setup.sh` creates the environment and
 installs this project. This does not install system libraries or run sudo.
 Check native dependencies with `.venv/bin/satip-desktop --check-runtime`.
-On Debian/Ubuntu, a developer machine typically needs `libmpv2`,
+On Debian/Ubuntu, a developer machine typically needs `libmpv2`
 and `libxcb-cursor0` (for Qt X11). Install system packages
 through your distribution's package manager for source development only; the
 AppImage supplies these application dependencies.
 
-All required playback, audio and discovery helpers are included under
-`src/satip_desktop/core/`. This repository does not depend on the Raspberry Pi
-project or its Python packages. The wheel includes these helpers, but still needs
-native libraries; only the AppImage bundles the application runtime and backend.
+All playback, audio, discovery and time-shifting helpers are included under
+`src/satip_desktop/core/`. The Python wheel includes these helpers, but still needs
+native libraries; only the AppImage and Flatpak bundle the application runtime and backend.
 
-TV reception uses only the AppImage’s bundled backend. A checkout without bundled
-resources can run the demo and tests, but cannot fall back to an external
+TV reception uses only the bundled backend. A checkout without bundled
+resources can run the demo and tests, and does not fall back to an external
 Tvheadend server. For checkout testing with an extracted AppDir, set
 `SATIP_APPDIR=/absolute/path/to/AppDir` so the app can find the bundled backend,
-scan tables and fonts. Never point this at a Pi installation or a host backend.
-Existing preferences are retained; old remote connection details are not used
-for normal TV playback.
+scan tables and fonts.
 
 ## Test picture and sound without a tuner
 
@@ -360,7 +352,7 @@ Run this in a normal desktop terminal, **without** `QT_QPA_PLATFORM=offscreen`.
 You should see a moving test pattern and hear a 440 Hz test tone. Volume, mute,
 resize and fullscreen use the real player. The demo opens only a temporary
 loopback file server, never a SAT-IP tuner or Tvheadend. Demo settings are not
-saved over the user's normal connection preferences. Playback ends at EOF;
+saved over normal preferences. Playback ends at EOF;
 restart the demo to replay. This is synthetic functionality testing, not broadcast
 reception or picture-quality qualification.
 
@@ -371,7 +363,7 @@ For an automatically closing, **muted** native smoke test:
 ```
 
 It checks advancing playback time, media policy and resize/fullscreen/shutdown
-through actual Qt/libmpv. This smoke test still needs a working display/OpenGL
+through actual Qt/libmpv. This smoke test needs a working display/OpenGL
 session and does not establish audible sound or native Wayland support.
 
 ### Keyboard controls
@@ -386,7 +378,7 @@ Click the video area to give it keyboard focus.
 | M | Toggle mute |
 | Up / Down | Previous/next saved channel (bundled receiver) |
 | 0–9 (Enter / Esc) | Jump directly to a favourite channel number |
-| Backspace / L | Switch back to the previously watched channel |
+| Backspace / L | Switch back to the last watched channel |
 | Space / Pause / multimedia Play/Pause | Pause/resume time shifting |
 | Page Up / Page Down | Back/forward 30 seconds in retained history |
 | Home | Return to live and discard history |
@@ -424,20 +416,23 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 These tests use fakes and temporary files; they do not connect to a tuner, start
 Tvheadend or prove picture/audio quality. Follow the separate
 [physical acceptance checklist](validation/README.md).
-This repository's GitHub checks workflow runs `scripts/check.sh` and synthetic
-Qt/libmpv playback. No Raspberry Pi checkout or appliance packages are required.
+This repository's GitHub checks workflow runs `scripts/check.sh` (unit tests,
+translation checks, `ruff`, `mypy`, package build), synthetic Qt/libmpv
+playback and standalone AppImage builds.
 
 ## Support and distribution limits
 
 The maintainer reports successful AppImage testing with a Digibit Twin on
 Debian 14/Wayland. The wider distribution/receiver matrix is not qualified,
-and the final release artifact still needs a regression check. Radio, UHD/HEVC and encrypted channels
-are excluded. OS credential-store integration is not implemented.
-macOS/Windows and non-x86-64 builds are not qualified.
+and the final release artifact needs a regression check before publication.
+Radio, UHD/HEVC and encrypted channels are excluded. OS credential-store
+integration is not implemented. macOS/Windows are not supported, and ARM64/Flatpak
+artifacts are not physically qualified.
 Debian APT repositories are pinned to a `snapshot.debian.org` timestamp,
-though byte-identical reproducibility is not established. The build now collects dependency source/licence assets
-and verifies their integrity; the maintainer must review redistribution terms
-and source/build coverage before publishing a binary.
+though byte-identical reproducibility is not established. The build collects
+dependency source/licence assets and verifies their integrity; the maintainer
+must review redistribution terms and source/build coverage before publishing a
+binary.
 
 Original code uses the [MIT licence](LICENSE); bundled dependencies retain their
 own licences. See [third-party licensing](THIRD_PARTY.md), packaging and

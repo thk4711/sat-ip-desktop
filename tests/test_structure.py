@@ -25,7 +25,7 @@ class StructureTests(unittest.TestCase):
             self.assertFalse(directory.exists())
             backend.return_value.close.assert_called_once()
 
-    def test_source_has_no_appliance_package_imports(self):
+    def test_source_only_uses_self_contained_satip_packages(self):
         for path in (ROOT / "src/satip_desktop").rglob("*.py"):
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):
@@ -34,9 +34,9 @@ class StructureTests(unittest.TestCase):
                     modules = [alias.name for alias in node.names]
                 elif isinstance(node, ast.ImportFrom) and node.level == 0:
                     modules = [node.module or ""]
-                self.assertFalse(any(name.split(".")[0] in
-                                     ("satip_controller", "satip_appliance") for name in modules),
-                                 f"{path}: appliance import")
+                self.assertFalse(any(name.split(".")[0].startswith("satip_") and name.split(".")[0] != "satip_desktop"
+                                     for name in modules),
+                                 f"{path}: unexpected external satip package import")
 
     def test_startup_passes_failed_profile_load_protection_to_window(self):
         from satip_desktop.__main__ import main
@@ -59,9 +59,8 @@ class StructureTests(unittest.TestCase):
         text = architecture.read_text()
         self.assertIn("bundled Tvheadend", text)
         self.assertIn("PySide6/Qt Widgets", text)
-        for name in ("desktop-app-implementation-plan.md", "gui-redesign-todo.md",
-                     "macos-portable-timeshift.md"):
-            self.assertFalse((DESKTOP / "doc" / name).exists())
+        self.assertEqual({p.name for p in (DESKTOP / "doc").glob("*.md")},
+                         {"architecture.md", "release-notes.md"})
         for path in (DESKTOP / "README.md", architecture,
                      DESKTOP / "packaging/README.md", DESKTOP / "validation/README.md"):
             text = path.read_text()
@@ -70,7 +69,7 @@ class StructureTests(unittest.TestCase):
 
     def test_packaged_version_fallback_matches_project_metadata(self):
         from satip_desktop import __version__
-        from satip_desktop.gui import application_version
+        from satip_desktop.dialogs import application_version
         from importlib.metadata import PackageNotFoundError
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         self.assertIn("version", project["dynamic"])

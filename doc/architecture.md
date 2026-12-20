@@ -1,9 +1,9 @@
 # Current architecture
 
-SAT-IP Desktop is a Linux x86-64 development application using Python,
-PySide6/Qt Widgets, libmpv and an owned, bundled Tvheadend backend.
-The repository includes all Python helpers; no appliance checkout, root helpers
-or system Tvheadend service are required.
+SAT-IP Desktop is a Linux desktop application (targeting x86-64 and ARM64
+AppImages plus Flatpak) built with Python, PySide6/Qt Widgets, libmpv and an
+owned, bundled Tvheadend backend. All Python helpers live inside this repository;
+no root helpers or system Tvheadend service are required.
 
 ## Reception and ownership
 
@@ -33,24 +33,25 @@ This reads metadata, not TV streams. Other networks/endpoints need an explicit U
 ## Player and interface
 
 `player.py` owns playback state, channel generations, audio/subtitle track
-discovery and live switching, playback telemetry, a 15-second tune deadline and
-asynchronous libmpv commands. Stale results are ignored after channel changes.
-Live startup waits for approximately one second of selected-stream buffering;
-at most one native cache read runs off the GUI thread. `video.py` uses the
-libmpv OpenGL render API rather than an X11 window ID, falling back
+discovery and live switching, playback telemetry, a 15-second tune deadline,
+bounded automatic playback recovery and asynchronous libmpv commands. Stale
+results are ignored after channel changes. Live startup waits for approximately
+one second of selected-stream buffering; at most one native cache read runs off
+the GUI thread. `video.py` uses the libmpv OpenGL render API, falling back
 automatically to software decoding if opt-in `auto-safe` hardware decoding fails
-to initialize. Rendering/context destruction occur on the GUI thread, followed
-by asynchronous player termination. Software decoding, stereo and deinterlacing
-are defaults.
+to initialize. Rendering and context destruction occur on the GUI thread,
+followed by asynchronous player termination. Software decoding, stereo and
+deinterlacing are defaults.
 
 `gui.py` contains viewing controls, searchable favourites, numeric zapping,
 last-channel switching, programme presentation and window-state persistence,
 with secondary dialogs, popovers, stream/signal info overlay, status page and
 fader helpers in `dialogs.py` and the modeless multi-channel TV Guide window
-in `guide_dialog.py`. `receiver_gui.py` shares a page shell between gated
-first-run setup and Preferences, with reusable preference groups and
-independent local pages (Languages, Playback, Time shifting) in
-`preferences_pages.py` and credential-free JSON backup/restore in `backup.py`.
+in `guide_dialog.py`. `receiver_gui.py` shares a modeless Preferences shell
+with gated first-run setup, using reusable preference groups and independent
+local pages (Languages, Playback, Time shifting, Logos) in
+`preferences_pages.py`, optional station logo download/lookup in `logos.py`,
+and credential-free JSON backup/restore in `backup.py`.
 Backend operations run outside the GUI thread. Disruptive operations require
 confirmation; local preference saves do not stop live/paused playback.
 Favourite saves preserve the current channel when possible. `widgets.py`
@@ -93,9 +94,8 @@ channel changes, approved disruptive setup and shutdown discard history. Unknown
 files are preserved. Storage/capture failures fall back to live with a notice,
 without repeated timed retuning. History is not permanent recording.
 Linux prebuffer storage requires writable tmpfs with at least 128 MiB free and
-has no disk fallback. Time-shift policy uses the injected desktop local storage adapter with no
-external mount defaults. Native capture checks are
-Linux-specific.
+has no disk fallback. Time-shift policy uses the injected desktop local storage
+adapter. Native capture checks are Linux-specific.
 
 ## Data and security boundaries
 
@@ -104,6 +104,7 @@ Linux-specific.
 | Preferences | `~/.config/satip-desktop/preferences.json` |
 | Backend, credentials, tuner, channels, EPG | `~/.local/share/satip-desktop/backend` |
 | Disk history | `~/.cache/satip-desktop/timeshift` |
+| Optional TV station logos | `~/.cache/satip-desktop/logos` |
 | RAM history | Private tmpfs under `$XDG_RUNTIME_DIR` or `/dev/shm` |
 
 XDG variables override these locations. `--preferences` overrides only
@@ -113,7 +114,7 @@ to that path for the session, including at exit. Repair/move the file before
 relaunching. Credentials use private files, not OS-keyring encryption.
 The custom libmpv stream protocol keeps credentials out of player URLs/options.
 Redirects/environment proxies are disabled. Generic playback transport requires
-acknowledgement for remote plain HTTP and validates HTTPS certificates, but
+acknowledgement for remote plain HTTP and validates HTTPS certificates, and
 normal reception uses only the owned loopback backend. Logs may contain requests.
 
 ## Support and build limits
@@ -122,11 +123,14 @@ Support is free-to-air DVB-S/S2 HD/SD H.264/MPEG-2 television across the bundled
 satellite tables with selectable languages, optional surround/accessibility audio
 and DVB/teletext subtitles; radio, encrypted services and UHD/HEVC are excluded.
 The maintainer reports successful AppImage acceptance on Debian 14/Wayland with
-a Digibit Twin receiver. Wider distributions and other receivers, macOS/Windows
-and other architectures are not qualified; retest the final release artifact.
-Only the AppImage supplies native dependencies/backend; wheels need host libraries.
-Packaging records hashes/inventories/checksums, but the APT repository snapshot
-is not pinned and byte-identical reproducibility is not established. The build
-collects and verifies dependency source/licence assets; distribution still
-requires the maintainer review in [third-party licensing](../THIRD_PARTY.md).
+a Digibit Twin receiver. Wider distributions, other receivers, macOS/Windows and
+ARM64/Flatpak artifacts are not physically qualified; retest the final release
+artifact before publishing.
+Only the AppImage and Flatpak supply native dependencies and the bundled backend;
+Python wheels need host libraries.
+Packaging pins container base images, the Debian `snapshot.debian.org` APT
+timestamp, CPython 3.13, Tvheadend, wheel hashes and upstream source archives,
+and verifies dependency source/licence assets; byte-identical reproducibility is
+not established, and binary distribution requires the maintainer review in
+[third-party licensing](../THIRD_PARTY.md).
 See [packaging](../packaging/README.md) and [validation](../validation/README.md).
