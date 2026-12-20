@@ -18,6 +18,7 @@ esac
 app=$(mktemp -d /build/AppDir-XXXXXX)
 cleanup() {
     [[ -n ${app:-} ]] && rm -rf -- "$app" "$app.squashfs"
+    [[ -n ${name:-} ]] && rm -f -- "/output/.$name.tmp"
 }
 trap cleanup EXIT
 chmod 0755 "$app"
@@ -106,8 +107,9 @@ find "$app" -type f -print0 | sort -z | xargs -0 touch -d "@$SOURCE_DATE_EPOCH"
 env -u SOURCE_DATE_EPOCH mksquashfs "$app" "$app.squashfs" -noappend -all-root -comp zstd \
     -processors 4 -mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH"
 name=$(python3 /source/packaging/version.py --appimage --arch "$target_arch")
-cat runtime "$app.squashfs" > "/output/$name"
-chmod 0755 "/output/$name"
+cat runtime "$app.squashfs" > "/output/.$name.tmp"
+chmod 0755 "/output/.$name.tmp"
+mv -f "/output/.$name.tmp" "/output/$name"
 zsync_name="${name}.zsync"
 zsyncmake -u "$name" -o "/output/$zsync_name" "/output/$name"
 cp "$app/usr/share/satip-desktop/build-packages.txt" /output/BUILD-PACKAGES.txt

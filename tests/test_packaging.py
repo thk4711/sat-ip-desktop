@@ -102,14 +102,15 @@ class PackagingTests(unittest.TestCase):
             manifest = json.loads((target / "source-manifest.json").read_text())
             self.assertEqual(manifest["source_id"], hashlib.sha256(
                 json.dumps(manifest["sha256"], sort_keys=True).encode()).hexdigest())
-            self.assertTrue((target / "doc/architecture.md").is_file())
-            self.assertFalse((target / "doc/desktop-app-implementation-plan.md").exists())
+            self.assertEqual({path.name for path in (target / "doc").iterdir()},
+                             {"architecture.md", "release-notes.md"})
+            self.assertTrue((target / "validation/check_gui.py").is_file())
             self.assertTrue((target / "validation/check_preferences.py").is_file())
             self.assertTrue((target / "src/satip_desktop/discovery.py").is_file())
             self.assertTrue((target / "src/satip_desktop/appearance.py").is_file())
             self.assertTrue((target / "src/satip_desktop/languages.py").is_file())
-            appliance = target / "src/satip_desktop/core"
-            self.assertEqual({path.name for path in appliance.iterdir()},
+            core_dir = target / "src/satip_desktop/core"
+            self.assertEqual({path.name for path in core_dir.iterdir()},
                              {name + ".py" for name in runpy.run_path(str(PACKAGING / "stage-source.py"))["SHARED"]})
 
     def test_dockerfiles_pin_debian12_snapshot_and_matching_python_source(self):

@@ -1,4 +1,4 @@
-# Linux x86-64 wheels only. No WebEngine or appliance dependencies.
+# Linux x86-64 wheels only (PySide6 Essentials and python-mpv).
 PySide6-Essentials==6.12.0 --hash=sha256:16f4b5e41daf49235ae048458243da9efe5f3d8040f9cc5aa454ce69893d3bd9
 shiboken6==6.12.0 --hash=sha256:3bde565bb0890044b5c7f63808adddede5abc241e9395a2bfed61919884d6240
 python-mpv==1.0.8 --hash=sha256:b5296403e990fb7348df4ca2211937a030f524bf638657bda7e45a00bc2df0cd

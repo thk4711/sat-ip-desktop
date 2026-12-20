@@ -6,8 +6,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
-from satip_desktop.local_backend import LocalBackend
+from satip_desktop.local_backend import LocalBackend, source_url
 from satip_desktop.receiver import Receiver
 from satip_desktop.resources import appdir, backend_binary
 
@@ -34,13 +35,23 @@ def main():
         def log_message(self, *args):
             pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fixture_url = f"http://127.0.0.1:{server.server_port}/desc.xml"
+
+    def fixture_source_url(value):
+        # Production deliberately rejects loopback receivers. Allow only this
+        # exact fixture URL inside the network-none test process, preserving
+        # normal validation for every other URL and all packaged app launches.
+        return value if value == fixture_url else source_url(value)
+
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory() as directory:
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("satip_desktop.local_backend.source_url", side_effect=fixture_source_url),
+              patch("satip_desktop.receiver.source_url", side_effect=fixture_source_url)):
             backend = LocalBackend(backend_binary(), Path(directory))
             try:
-                backend.start(f"http://127.0.0.1:{server.server_port}/desc.xml")
+                backend.start(fixture_url)
                 receiver = Receiver(backend, appdir() / "usr/share/dvb/dvb-s")
                 deadline = time.monotonic() + 20
                 tuners = []
@@ -70,7 +81,7 @@ def main():
                 original_grid = api.grid
                 api.grid = lambda endpoint: muxes[:1] if endpoint == "mpegts/mux/grid" else original_grid(endpoint)
                 backend.api = lambda: api
-                receiver.prepare = lambda *args: network
+                receiver.prepare = lambda *args, **kwargs: network
                 cancel = threading.Event()
                 receiver.scan(tuners[0][0], 1, cancel,
                               lambda event: cancel.set() if event["phase"] == "search" else None)

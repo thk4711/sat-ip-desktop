@@ -42,7 +42,7 @@ def stage(root, target):
     files += [root / ".github/workflows" / name for name in ("checks.yml", "release.yml")]
     files += [root / "validation" / name for name in
               ("smoke_playback.py", "smoke_timeshift.py", "check_receiver_api.py", "check_theme.py",
-               "check_gui_redesign.py", "check_preferences.py", "check-appimage.sh",
+               "check_gui.py", "check_preferences.py", "check-appimage.sh",
                "Dockerfile.clean-runtime", "README.md")]
     files += [root / name for name in ("README.md", "LICENSE", "pyproject.toml")]
     hashes = {}

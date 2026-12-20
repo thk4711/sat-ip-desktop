@@ -12,6 +12,11 @@ license = "MIT AND LGPL-3.0-only"
 license-files = ["LICENSE", "src/satip_desktop/assets/icons/COPYING", "src/satip_desktop/assets/icons/LICENSES/*.txt"]
 dependencies = ["PySide6-Essentials>=6.8,<7", "python-mpv==1.0.8"]
 
+[project.urls]
+Homepage = "https://github.com/satip-desktop/satip-desktop"
+Repository = "https://github.com/satip-desktop/satip-desktop"
+Issues = "https://github.com/satip-desktop/satip-desktop/issues"
+
 [project.scripts]
 satip-desktop = "satip_desktop.__main__:main"
 
