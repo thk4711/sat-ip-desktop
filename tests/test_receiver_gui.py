@@ -35,6 +35,29 @@ class ReceiverDialogTests(unittest.TestCase):
                                  dialog.logos_page.primary_action_text() if key == "logos" else "Save")
             dialog.close()
 
+    def test_preferences_groups_have_spacing_and_tuner_items_are_grouped_logically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dialog = self.connected_dialog(directory, preferences=Preferences(), save_timeshift=Mock())
+            self.assertGreaterEqual(dialog.connection_group.rows.spacing(), 8)
+            self.assertGreaterEqual(dialog.connection_group.layout().spacing(), 8)
+            self.assertGreaterEqual(dialog.tuner_group.rows.spacing(), 8)
+            self.assertGreaterEqual(dialog.languages_page.layout().spacing(), 12)
+            def row_titles(group):
+                return [
+                    group.rows.itemAt(i).widget().heading.text()
+                    for i in range(group.rows.count())
+                    if hasattr(group.rows.itemAt(i).widget(), "heading")
+                ]
+            self.assertEqual(
+                row_titles(dialog.connection_group),
+                ["Find a tuner", "Receiver", "Connect by address"],
+            )
+            self.assertEqual(
+                row_titles(dialog.tuner_group),
+                ["Satellite tuner", "Satellite input", "Satellite"],
+            )
+            dialog.close()
+
     def test_first_run_locks_steps_until_connection_scan_and_language_save(self):
         with tempfile.TemporaryDirectory() as directory:
             backend = Mock(directory=Path(directory), running=True, source="")

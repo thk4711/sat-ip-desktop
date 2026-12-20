@@ -12,7 +12,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget, QStyleOptionViewItem, QDialog, QMessageBox
 
 from satip_desktop.config import Connection, Preferences, load_preferences
-from satip_desktop.gui import Window, AboutDialog, Fader, application_version
+from satip_desktop.dialogs import AboutDialog, Fader, application_version
+from satip_desktop.gui import Window
 from satip_desktop.player import Player
 from satip_desktop.video import framebuffer_size
 from satip_desktop.widgets import NUMBER_ROLE, PROGRAMME_ROLE
@@ -70,6 +71,10 @@ class QtTests(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(sum(command[0] == "loadfile" for command in self.core.commands), 1)
 
+    def _finish_mock_settings(self, dialog_mock, result=QDialog.DialogCode.Rejected):
+        callback = dialog_mock.finished.connect.call_args.args[0]
+        callback(result)
+
     def test_settings_open_while_paused_without_stopping_or_reloading(self):
         self.player.connection = self.preferences.connection
         self.player.set_state("playing")
@@ -77,11 +82,15 @@ class QtTests(unittest.TestCase):
         before = len(self.core.commands)
         with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
                 patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
-            dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
             self.window.configure_receiver()
             self.assertTrue(dialog.call_args.kwargs["source_ready"])
-            self.window.configure_timeshift()
+            dialog.return_value.setModal.assert_called_once_with(False)
+            dialog.return_value.show.assert_called_once()
+            self.window.configure_receiver(timeshift=True)
             dialog.return_value.show_page.assert_called_once_with("timeshift")
+            self.assertEqual(dialog.call_count, 1)
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
+        self.assertIsNone(self.window.settings_dialog)
         self.assertTrue(self.window.receiver_button.isEnabled())
         self.assertFalse(hasattr(self.window, "timeshift_button"))
         self.assertTrue(self.player.timeshift_status["paused"])
@@ -98,7 +107,12 @@ class QtTests(unittest.TestCase):
         self.player.set_state("playing")
         self.player.timeshift_status = {"enabled": True, "available": True, "paused": True}
         before = len(self.core.commands)
-        def edit(dialog):
+        with patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
+            self.window.configure_receiver(timeshift=True)
+            dialog = self.window.settings_dialog
+            self.assertIsNotNone(dialog)
+            self.assertFalse(dialog.isModal())
+            self.assertTrue(dialog.isVisible())
             self.assertEqual(list(dialog.page_info), ["tuner", "channels", "languages", "playback", "timeshift", "logos"])
             self.assertEqual(dialog.current_page(), "timeshift")
             page = dialog.timeshift_page
@@ -106,10 +120,9 @@ class QtTests(unittest.TestCase):
             page.enabled.setChecked(not disable)
             dialog.primary_button.click()
             self.assertFalse(page.dirty())
-            return QDialog.DialogCode.Rejected
-        with (patch("satip_desktop.gui.QDialog.exec", new=edit),
-              patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name))):
-            self.window.configure_timeshift()
+            dialog.reject()
+            APP.processEvents()
+        self.assertIsNone(self.window.settings_dialog)
         self.assertEqual(self.player.timeshift_gib, 12)
         self.assertTrue(self.player.timeshift_status["paused"])
         self.assertFalse(any(command[0] in ("loadfile", "stop") for command in self.core.commands[before:]))
@@ -153,30 +166,35 @@ class QtTests(unittest.TestCase):
     def test_demo_settings_use_time_shift_tab_without_backend_or_profile_writes(self):
         self.window.demo_mode = True
         self.window.local_backend = None
-        def edit(dialog):
+        with patch("satip_desktop.gui.save_preferences") as save:
+            self.window.configure_receiver()
+            dialog = self.window.settings_dialog
+            self.assertIsNotNone(dialog)
+            self.assertFalse(dialog.isModal())
             self.assertEqual(list(dialog.page_info), ["playback", "timeshift", "logos"])
             self.assertEqual(dialog.current_page(), "timeshift")
             dialog.timeshift_page.budget.setValue(8)
             dialog.primary_button.click()
-            return QDialog.DialogCode.Rejected
-        with (patch("satip_desktop.gui.QDialog.exec", new=edit),
-              patch("satip_desktop.gui.save_preferences") as save):
-            self.window.configure_receiver()
+            dialog.reject()
+            APP.processEvents()
             save.assert_not_called()
+        self.assertIsNone(self.window.settings_dialog)
         self.assertEqual(self.player.timeshift_gib, 8)
 
     def test_settings_choose_setup_only_without_a_saved_lineup(self):
         with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
                 patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
-            dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
             self.window.configure_receiver()
             self.assertTrue(dialog.call_args.kwargs["first_run"])
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
             (self.window.local_backend.directory / "channels.json").write_text('{"channels": []}')
             self.window.configure_receiver()
             self.assertFalse(dialog.call_args.kwargs["first_run"])
-            self.window.configure_timeshift()
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
+            self.window.configure_receiver(timeshift=True)
             self.assertFalse(dialog.call_args.kwargs["first_run"])
             dialog.return_value.show_page.assert_called_once_with("timeshift")
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
 
     def test_saving_favourite_order_keeps_current_playback_and_buffer(self):
         self.player.connection = self.preferences.connection
@@ -185,9 +203,9 @@ class QtTests(unittest.TestCase):
         before = len(self.core.commands)
         with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
                 patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
-            dialog.return_value.exec.return_value = QDialog.DialogCode.Accepted
             dialog.return_value.selected = [("b" * 32, "Other TV"), ("a" * 32, "Saved TV")]
             self.window.configure_receiver()
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Accepted)
         self.assertEqual(self.window.channel_selector.currentData(), "a" * 32)
         self.assertEqual(self.player.state, "playing")
         self.assertFalse(any(command[0] in ("loadfile", "stop") for command in self.core.commands[before:]))
@@ -239,33 +257,55 @@ class QtTests(unittest.TestCase):
         self.window.local_backend.playback.return_value = (self.preferences.connection, "private")
         self.window.set_catalogue([("a" * 32, "TV")])
         self.player.set_state("playing")
-        def close_after_interruption():
+        with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
+                patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
+            dialog.return_value.source_ready = True
+            self.window.configure_receiver()
             with patch("satip_desktop.gui.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes):
                 self.window.interrupt_for_settings("Searching for channels", Mock())
             APP.processEvents()
             self.assertEqual(self.player.state, "idle")
-            return QDialog.DialogCode.Rejected
-        with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
-                patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
-            dialog.return_value.exec.side_effect = close_after_interruption
-            dialog.return_value.source_ready = True
-            self.window.configure_receiver()
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
         self.assertEqual(self.player.state, "loading")
         self.assertTrue(any(command[0] == "loadfile" for command in self.core.commands))
 
     def test_failed_tuner_setup_does_not_claim_safe_automatic_resume(self):
         self.window.set_catalogue([("a" * 32, "TV")])
-        def failed_setup():
-            self.window.settings_interrupted = True
-            return QDialog.DialogCode.Rejected
         with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
                 patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
-            dialog.return_value.exec.side_effect = failed_setup
             dialog.return_value.source_ready = False
             self.window.configure_receiver()
+            self.window.settings_interrupted = True
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
         self.assertFalse(self.window.receiver_ready)
         self.assertIn("retry", self.window.status.text())
         self.assertFalse(any(command[0] == "loadfile" for command in self.core.commands))
+
+    def test_preferences_window_is_modeless_refocuses_and_closes_with_main_window(self):
+        self.window.local_backend.directory = Path(self.directory.name)
+        (self.window.local_backend.directory / "channels.json").write_text('{"channels": []}')
+        self.window.local_backend.playback.return_value = (self.preferences.connection, "private")
+        self.window.set_catalogue([("a" * 32, "TV")])
+        self.window.render_ready = True
+        with patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
+            self.window.configure_receiver()
+            dialog = self.window.settings_dialog
+            self.assertIsNotNone(dialog)
+            self.assertFalse(dialog.isModal())
+            self.assertTrue(dialog.isVisible())
+            self.assertFalse(self.window._settings_blocking_playback())
+            # Re-opening Preferences reuses and switches the existing modeless window.
+            self.window.configure_receiver(timeshift=True)
+            self.assertIs(self.window.settings_dialog, dialog)
+            self.assertEqual(dialog.current_page(), "timeshift")
+            # Disruptive operation blocks playback while Preferences owns the backend.
+            dialog.pending_operation = True
+            self.assertTrue(self.window._settings_blocking_playback())
+            dialog.pending_operation = False
+            # Closing the main window closes the open Preferences window cleanly.
+            self.window.close()
+            self.assertIsNone(self.window.settings_dialog)
+            self.assertFalse(dialog.isVisible())
 
     def test_video_double_click_toggles_fullscreen_without_reloading_or_stopping(self):
         self.player.connection = self.preferences.connection
@@ -541,8 +581,8 @@ class QtTests(unittest.TestCase):
         self.assertEqual(self.window.live_button.text(), "LIVE")
         self.assertIn("clear buffered history", self.window.live_button.toolTip())
         for button in (self.window.pause_button, self.window.back_button, self.window.forward_button,
-                       self.window.mute, self.window.fullscreen_button, self.window.menu_button,
-                       self.window.sidebar_button, self.window.guide_button):
+                       self.window.mute, self.window.fullscreen_button,
+                       self.window.menu_button, self.window.sidebar_button, self.window.guide_button):
             self.assertEqual(button.text(), "")
             self.assertTrue(button.accessibleName())
             self.assertTrue(button.toolTip())
@@ -572,8 +612,30 @@ class QtTests(unittest.TestCase):
         self.assertTrue(self.window.setup_button.isHidden())
         self.assertFalse(self.window.retry_button.isHidden())
         self.player.connection = self.preferences.connection
+        self.player.set_state("loading")
+        self.assertEqual(self.window.status_page.title.text(), "Opening Channel…")
+        self.assertEqual(self.window.status.text(), "")
+        self.assertTrue(self.window.status.isHidden())
+        self.player.set_state("stopping")
+        self.assertEqual(self.window.status_page.title.text(), "Stopping…")
+        self.assertEqual(self.window.status.text(), "")
+        self.assertTrue(self.window.status.isHidden())
         self.player.set_state("playing")
         self.assertTrue(self.window.status_page.isHidden())
+
+    def test_status_page_description_does_not_clip_vertically(self):
+        self.window.resize(800, 600)
+        self.window.show()
+        self.window.receiver_ready = False
+        self.window.receiver_problem = (
+            "Your tuner is unavailable. Check its power and network connection, "
+            "then open Preferences to retry."
+        )
+        self.window.state_changed("idle")
+        APP.processEvents()
+        desc = self.window.status_page.description
+        self.assertFalse(desc.isHidden())
+        self.assertGreaterEqual(desc.height(), desc.heightForWidth(desc.width()))
 
     def test_fullscreen_overlay_auto_hides_and_reveals_on_pointer_movement(self):
         self.player.connection = self.preferences.connection
@@ -1059,9 +1121,10 @@ class QtTests(unittest.TestCase):
         self.assertEqual(self.player.state, "reconnecting")
         self.assertTrue(self.player.recovery_timer.isActive())
         before_loads = sum(cmd[0] == "loadfile" for cmd in self.core.commands)
-        with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog,                 patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
-            dialog.return_value.exec.return_value = QDialog.DialogCode.Rejected
+        with patch("satip_desktop.receiver_gui.ReceiverDialog") as dialog, \
+                patch("satip_desktop.resources.appdir", return_value=Path(self.directory.name)):
             self.window.configure_receiver()
+            self._finish_mock_settings(dialog.return_value, QDialog.DialogCode.Rejected)
         self.assertFalse(self.player.recovery_timer.isActive())
         self.assertEqual(self.player.state, "error")
         self.assertFalse(self.window.retry_button.isHidden())
@@ -1191,3 +1254,4 @@ class QtTests(unittest.TestCase):
         self.assertEqual(selector.itemData(0, PROGRAMME_ROLE), "Tagesschau")
         self.assertEqual(selector.itemData(1, PROGRAMME_ROLE), "heute")
         self.assertEqual(selector.itemData(2, PROGRAMME_ROLE), "arte Journal")
+

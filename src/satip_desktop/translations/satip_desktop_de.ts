@@ -1235,8 +1235,8 @@
         <translation>Lokales zeitversetztes Fernsehen</translation>
     </message>
     <message>
-        <source>Pause TV using local disk storage; no USB drive needed.</source>
-        <translation>TV mit lokalem Festplattenspeicher pausieren; kein USB-Laufwerk erforderlich.</translation>
+        <source>Pause TV using local disk storage.</source>
+        <translation>TV mit lokalem Festplattenspeicher pausieren.</translation>
     </message>
     <message>
         <source>Keep at least 1 GiB free for other applications.</source>
@@ -1386,10 +1386,6 @@
         <translation>Wird vorbereitet…</translation>
     </message>
     <message>
-        <source>Getting ready…</source>
-        <translation>Wird vorbereitet…</translation>
-    </message>
-    <message>
         <source>Unmute</source>
         <translation>Stummschaltung aufheben</translation>
     </message>
@@ -1410,20 +1406,8 @@
         <translation>Wählen Sie einen Favoritensender zum Ansehen aus.</translation>
     </message>
     <message>
-        <source>Opening channel…</source>
-        <translation>Sender wird geöffnet…</translation>
-    </message>
-    <message>
-        <source>Playing</source>
-        <translation>Wiedergabe</translation>
-    </message>
-    <message>
         <source>Stopping…</source>
         <translation>Wird gestoppt…</translation>
-    </message>
-    <message>
-        <source>Playback ended</source>
-        <translation>Wiedergabe beendet</translation>
     </message>
     <message>
         <source>No Channel Playing</source>

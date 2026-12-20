@@ -22,7 +22,7 @@ from satip_desktop.languages import normalize_language
 def check_qt_player(connection, startup_jitter=False, audio_languages=None):
     from dataclasses import replace
     from unittest.mock import Mock, patch
-    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QWidget
     from satip_desktop.config import Preferences
     from satip_desktop.gui import Window
@@ -106,19 +106,21 @@ def check_qt_player(connection, startup_jitter=False, audio_languages=None):
             wait(lambda: player.timeshift_status.get("paused"), "pause")
             saved_pause = player.core.time_pos
             def close_settings():
-                dialog = app.activeModalWidget()
+                dialog = window.settings_dialog
+                assert dialog is not None and dialog.isVisible(), "Preferences did not open"
                 try:
-                    assert list(dialog.page_info) == ["tuner", "channels", "languages", "timeshift"], "Preferences is missing a page"
+                    assert not dialog.isModal(), "Preferences blocked the main window"
+                    assert list(dialog.page_info) == ["tuner", "channels", "languages", "playback", "timeshift", "logos"], "Preferences is missing a page"
                     assert dialog.timeshift_page is not None, "Time shifting is not integrated into Preferences"
-                except AssertionError as error:
-                    errors.append(str(error))
                 finally:
                     dialog.reject()
+                assert window.settings_dialog is None, "Preferences did not close"
             with patch("satip_desktop.resources.appdir", return_value=Path(temp)):
-                QTimer.singleShot(0, close_settings)
                 window.configure_receiver()
-                QTimer.singleShot(0, close_settings)
-                window.configure_timeshift()
+                close_settings()
+                window.configure_receiver(timeshift=True)
+                assert window.settings_dialog.current_page() == "timeshift", "Wrong Preferences page"
+                close_settings()
             assert player.state == "playing" and player.timeshift_status["paused"], "Settings changed playback state"
             assert abs(player.core.time_pos - saved_pause) < .2, "Opening settings lost the paused picture"
             backend.start.assert_not_called()
@@ -150,6 +152,9 @@ def check_qt_player(connection, startup_jitter=False, audio_languages=None):
                  "storage failure recovery to direct live")
             assert not player.core.pause, "Storage failure left direct live TV paused"
             check_audio()
+            # Returning to live and emitting the queued Qt notice are separate
+            # callbacks; wait for both before checking the exact notice count.
+            wait(lambda: errors == allowed_errors, "storage failure notice")
             assert errors == allowed_errors, "Storage failure did not produce exactly one notice"
             window.close()
             player.shutdown_thread.join(timeout=20)

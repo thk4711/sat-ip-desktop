@@ -16,7 +16,8 @@ from PySide6.QtWidgets import QApplication, QDialog
 from satip_desktop.appearance import (LIGHT, DARK, apply_appearance, apply_desktop_font,
                                       palette_for, stylesheet)
 from satip_desktop.config import Preferences
-from satip_desktop.receiver_gui import ReceiverDialog, LocalSettingsDialog, PreferenceRow
+from satip_desktop.preferences_pages import PreferenceRow
+from satip_desktop.receiver_gui import ReceiverDialog, LocalSettingsDialog
 
 
 def main():

@@ -47,12 +47,12 @@ class PreferenceGroup(QWidget):
         layout = QVBoxLayout(self)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
         heading = QLabel(title)
         heading.setObjectName("title")
         layout.addWidget(heading)
         self.rows = QVBoxLayout()
-        self.rows.setSpacing(1)
+        self.rows.setSpacing(8)
         layout.addLayout(self.rows)
 
     def add_row(self, title, description, control=None):
@@ -61,6 +61,7 @@ class PreferenceGroup(QWidget):
         row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(12)
         text = QVBoxLayout()
         text.setSpacing(3)
         heading = QLabel(title)
@@ -100,6 +101,7 @@ class LanguagesPage(QWidget):
         self.ui_language_saved = getattr(preferences, "ui_language", "system")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
 
         ui_group = PreferenceGroup(self.tr("Interface language"))
         self.ui_language = QComboBox()
@@ -207,7 +209,7 @@ class LanguagesPage(QWidget):
             self.refresh_controls()
 
     def dirty(self):
-        # A newly scanned catalogue may omit previously saved languages.
+        # Keep saved languages visible even if absent from the current scan catalogue.
         present = {self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())}
         baseline = (self.saved[0], [code for code in self.saved[1] if code in present])
         return self.ui_language_dirty() or self.selection() != baseline
@@ -274,7 +276,7 @@ class TimeshiftPage(QWidget):
         self.enabled.toggled.connect(self.budget.setEnabled)
         group.add_row(
             self.tr("Local time shifting"),
-            self.tr("Pause TV using local disk storage; no USB drive needed."),
+            self.tr("Pause TV using local disk storage."),
             self.enabled,
         )
         group.add_row(

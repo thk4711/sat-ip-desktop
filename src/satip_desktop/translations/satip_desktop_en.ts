@@ -1235,8 +1235,8 @@
         <translation>Local time shifting</translation>
     </message>
     <message>
-        <source>Pause TV using local disk storage; no USB drive needed.</source>
-        <translation>Pause TV using local disk storage; no USB drive needed.</translation>
+        <source>Pause TV using local disk storage.</source>
+        <translation>Pause TV using local disk storage.</translation>
     </message>
     <message>
         <source>Keep at least 1 GiB free for other applications.</source>
@@ -1386,10 +1386,6 @@
         <translation>Getting Ready…</translation>
     </message>
     <message>
-        <source>Getting ready…</source>
-        <translation>Getting ready…</translation>
-    </message>
-    <message>
         <source>Unmute</source>
         <translation>Unmute</translation>
     </message>
@@ -1410,20 +1406,8 @@
         <translation>Choose a favourite channel to watch.</translation>
     </message>
     <message>
-        <source>Opening channel…</source>
-        <translation>Opening channel…</translation>
-    </message>
-    <message>
-        <source>Playing</source>
-        <translation>Playing</translation>
-    </message>
-    <message>
         <source>Stopping…</source>
         <translation>Stopping…</translation>
-    </message>
-    <message>
-        <source>Playback ended</source>
-        <translation>Playback ended</translation>
     </message>
     <message>
         <source>No Channel Playing</source>

@@ -254,9 +254,16 @@ class StatusPage(QWidget):
         self.description.setTextFormat(Qt.TextFormat.PlainText)
         self.description.setWordWrap(True)
         self.description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.description.setFixedWidth(440)
-        self.description.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        layout.addWidget(self.description, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.description.setMaximumWidth(440)
+        self.description.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.description.setVisible(False)
+        description_row = QHBoxLayout()
+        description_row.setContentsMargins(0, 0, 0, 0)
+        description_row.setSpacing(0)
+        description_row.addStretch()
+        description_row.addWidget(self.description, 1)
+        description_row.addStretch()
+        layout.addLayout(description_row)
         layout.addSpacing(12)
         self.actions = QHBoxLayout()
         self.actions.setSpacing(12)
@@ -278,10 +285,17 @@ class StatusPage(QWidget):
         if event.type() == QEvent.Type.PaletteChange and hasattr(self, "icon_name"):
             self.set_icon(self.icon_name)
 
-    def show_state(self, icon, title):
+    def set_description(self, text):
+        text = text or ""
+        self.description.setText(text)
+        self.description.setVisible(bool(text))
+
+    def show_state(self, icon, title, description=None):
         self.icon_name = icon
         self.set_icon(icon)
         self.title.setText(title)
+        if description is not None:
+            self.set_description(description)
 
 
 class ShortcutsDialog(QDialog):

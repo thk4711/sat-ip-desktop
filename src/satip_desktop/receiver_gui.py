@@ -18,7 +18,6 @@ from .preferences_pages import (
     LogosPage,
     PlaybackPage,
     PreferenceGroup,
-    PreferenceRow as PreferenceRow,
     TimeshiftPage,
     channel_count,
     language_name,
@@ -50,6 +49,7 @@ class PreferencesDialog(QDialog):
         self.description = subtitle("")
         layout.addWidget(self.description)
         body = QHBoxLayout()
+        body.setSpacing(16)
         self.navigation = QListWidget()
         self.navigation.setObjectName("preferencesNavigation")
         self.navigation.setAccessibleName(self.tr("Preferences pages"))
@@ -132,6 +132,12 @@ class PreferencesDialog(QDialog):
     def activate_primary(self):
         pass
 
+    def is_busy(self):
+        return False
+
+    def force_close(self):
+        super().reject()
+
 
 class LocalSettingsDialog(PreferencesDialog):
     """Settings available during tuner-free demo playback."""
@@ -204,6 +210,11 @@ class LocalSettingsDialog(PreferencesDialog):
         if self.playback_page.confirm_discard() and self.timeshift_page.confirm_discard():
             super().reject()
 
+    def force_close(self):
+        if self.logos_page.busy():
+            self.logos_page.cancel_download()
+        super().force_close()
+
 
 class ReceiverDialog(PreferencesDialog):
     result_ready = Signal(str, object, str)
@@ -267,6 +278,32 @@ class ReceiverDialog(PreferencesDialog):
         )
         self.receiver_row.hide()
         self.server_row.hide()
+        self.advanced = QCheckBox()
+        self.advanced.setAccessibleName(self.tr("Manual connection"))
+        self.advanced.setChecked(False)
+        connection.add_row(
+            self.tr("Connect by address"),
+            self.tr("Use this if network search cannot find your receiver."),
+            self.advanced,
+        )
+        self.manual_fields = QWidget()
+        manual_layout = QFormLayout(self.manual_fields)
+        manual_layout.setContentsMargins(12, 8, 12, 8)
+        manual_layout.setVerticalSpacing(8)
+        self.url = QLineEdit(self.saved.get("url", ""))
+        self.url.setPlaceholderText("http://receiver-address:38400/description.xml")
+        manual_layout.addRow(self.tr("Device description address"), self.url)
+        self.manual_button = QPushButton(self.tr("Connect"))
+        self.manual_button.setAccessibleName(self.tr("Connect to address"))
+        self.manual_button.clicked.connect(lambda: self.connect_backend())
+        manual_layout.addRow(self.manual_button)
+        connection.rows.addWidget(self.manual_fields)
+        self.manual_fields.hide()
+        self.advanced.toggled.connect(self.manual_fields.setVisible)
+        self.connection_group = connection
+        tuner_layout.addWidget(connection)
+
+        tuner_group = PreferenceGroup(self.tr("Satellite tuner"))
         self.tuners = QComboBox()
         self.tuners.setAccessibleName(self.tr("Satellite tuner"))
         if self.saved.get("frontend"):
@@ -275,12 +312,12 @@ class ReceiverDialog(PreferencesDialog):
                 saved_name if self.opened else self.tr("{name} — waiting for connection").format(name=saved_name),
                 self.saved["frontend"] if self.opened else None,
             )
-        connection.add_row(self.tr("Satellite tuner"), self.tr("Use a tuner that is available for this app."), self.tuners)
+        tuner_group.add_row(self.tr("Satellite tuner"), self.tr("Use a tuner that is available for this app."), self.tuners)
         self.position = QSpinBox()
         self.position.setRange(1, 4)
         self.position.setValue(self.saved.get("position", 1))
         self.position.setToolTip(self.tr("DiSEqC satellite input (1–4). Input 1 is used for single-satellite installations."))
-        connection.add_row(
+        tuner_group.add_row(
             self.tr("Satellite input"),
             self.tr("DiSEqC input 1–4. Each input remembers its own satellite."),
             self.position,
@@ -290,31 +327,9 @@ class ReceiverDialog(PreferencesDialog):
         for entry in self.receiver.available_satellites():
             self.satellite.addItem(entry["label"], entry["id"])
         self._sync_satellite_combo(self.position.value())
-        connection.add_row(self.tr("Satellite"), self.tr("Orbital position assigned to the selected input."), self.satellite)
-        tuner_layout.addWidget(connection)
-        manual = PreferenceGroup(self.tr("Manual connection"))
-        self.advanced = QCheckBox()
-        self.advanced.setAccessibleName(self.tr("Manual connection"))
-        self.advanced.setChecked(False)
-        manual.add_row(
-            self.tr("Connect by address"),
-            self.tr("Use this if network search cannot find your receiver."),
-            self.advanced,
-        )
-        self.manual_fields = QWidget()
-        manual_layout = QFormLayout(self.manual_fields)
-        manual_layout.setContentsMargins(0, 0, 0, 0)
-        self.url = QLineEdit(self.saved.get("url", ""))
-        self.url.setPlaceholderText("http://receiver-address:38400/description.xml")
-        manual_layout.addRow(self.tr("Device description address"), self.url)
-        self.manual_button = QPushButton(self.tr("Connect"))
-        self.manual_button.setAccessibleName(self.tr("Connect to address"))
-        self.manual_button.clicked.connect(lambda: self.connect_backend())
-        manual_layout.addRow(self.manual_button)
-        manual.rows.addWidget(self.manual_fields)
-        self.manual_fields.hide()
-        self.advanced.toggled.connect(self.manual_fields.setVisible)
-        tuner_layout.addWidget(manual)
+        tuner_group.add_row(self.tr("Satellite"), self.tr("Orbital position assigned to the selected input."), self.satellite)
+        self.tuner_group = tuner_group
+        tuner_layout.addWidget(tuner_group)
         tuner_layout.addStretch()
         self.add_page("tuner", self.tr("Tuner"), self.tr("Connect to a SAT-IP receiver on your network."), tuner_page, scroll=True)
 
@@ -485,8 +500,8 @@ class ReceiverDialog(PreferencesDialog):
         cached = backend.directory / "scan-results.json"
         if cached.exists():
             self.show_channels(json.loads(cached.read_text()).get("channels", []), self.receiver.saved_services())
-            # Older catalogues also contain cancelled/partial searches, so
-            # their presence alone cannot unlock first-run setup.
+            # A cached catalogue may come from a cancelled or partial search,
+            # so its presence alone does not unlock first-run setup.
             self.scan_complete = not first_run and bool(self.candidates)
         self.show_page("tuner" if first_run or not self.favourites.count() else "channels")
         for keys, direction in (("Alt+Up", -1), ("Alt+Down", 1)):
@@ -509,6 +524,15 @@ class ReceiverDialog(PreferencesDialog):
 
     def _logos_busy(self):
         return self.logos_page is not None and self.logos_page.busy()
+
+    def is_busy(self):
+        return self.worker is not None or self.pending_operation
+
+    def force_close(self):
+        if self._logos_busy():
+            self.logos_page.cancel_download()
+        self.cancelled.set()
+        super().force_close()
 
     def can_visit(self, index):
         if self.worker is not None or self.pending_operation or self._logos_busy():

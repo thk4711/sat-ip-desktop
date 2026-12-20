@@ -16,11 +16,9 @@ from .dialogs import (
     AboutDialog,
     Fader,
     ProgrammePopover,
-    SHORTCUTS as SHORTCUTS,
     ShortcutsDialog,
     StatusPage,
     StreamInfoOverlay,
-    application_version as application_version,
 )
 from .playback import format_audio_track, format_subtitle_track
 from .player import Player
@@ -329,8 +327,7 @@ class Window(QMainWindow):
         self.restore_sidebar = preferences.sidebar_visible
         self.search.installEventFilter(self)
         self.channel_selector.installEventFilter(self)
-        self.status_page.show_state("tv", self.tr("Getting Ready…"))
-        self.status.setText(self.tr("Getting ready…"))
+        self.status_page.show_state("tv", self.tr("Getting Ready…"), "")
 
     def add_action(self, text, shortcut, slot):
         action = QAction(text, self)
@@ -532,6 +529,7 @@ class Window(QMainWindow):
         if (self.controls.underMouse() or self.menu.isVisible() or self.tracks_menu.isVisible()
                 or self.programme_popover.isVisible()
                 or (self.guide_dialog is not None and self.guide_dialog.isVisible())
+                or (self.settings_dialog is not None and self.settings_dialog.isVisible())
                 or self.controls.isAncestorOf(self.focusWidget()) or self.player.timeshift_status.get("paused")):
             self.overlay_timer.start()
             return
@@ -609,16 +607,12 @@ class Window(QMainWindow):
         if reconnecting:
             attempt = self.player.recovery_attempt or 1
             total = len(self.player.RECOVERY_DELAYS)
-            self.status.setText(self.reconnect_message(attempt, total))
+            description = self.reconnect_message(attempt, total)
             page = ("network-wired", self.tr("Reconnecting…"))
         else:
-            self.status.setText({
+            description = {
                 "idle": self.tr("Choose a favourite channel to watch."),
-                "loading": self.tr("Opening channel…"),
-                "playing": self.tr("Playing"),
-                "stopping": self.tr("Stopping…"),
-                "error": self.tr("Playback ended"),
-            }.get(state, state))
+            }.get(state, "")
             page = {
                 "idle": ("tv", self.tr("No Channel Playing")),
                 "loading": ("tv", self.tr("Opening Channel…")),
@@ -627,12 +621,12 @@ class Window(QMainWindow):
                 "broken": ("dialog-warning", self.tr("Restart Required")),
             }.get(state, ("tv", ""))
         if self.backend_worker is not None:
-            self.status.setText(self.tr("Connecting to your tuner…"))
+            description = self.tr("Connecting to your tuner…")
             page = ("network-wired", self.tr("Connecting…"))
         elif not available:
-            self.status.setText(self.receiver_problem)
+            description = self.receiver_problem
             page = ("network-wired", self.tr("No Tuner Connected"))
-        self.status_page.show_state(*page)
+        self.status_page.show_state(*page, description)
         self.setup_button.setVisible(not available and self.backend_worker is None and not self.demo_mode
                                      and self.local_backend is not None and state not in ("stopping", "broken"))
         self.status_page.setVisible(state != "playing")
@@ -957,9 +951,6 @@ class Window(QMainWindow):
         if self.player.state == "playing" and (status.get("reveal") or status.get("paused")):
             self.reveal_overlay()
 
-    def configure_timeshift(self):
-        self.configure_receiver(timeshift=True)
-
     def save_timeshift(self, enabled, budget):
         if not self.preferences_writable and not self.demo_mode:
             self.show_error(self.tr("Preferences cannot be saved: close the app and repair or move the malformed preferences file."))
@@ -1111,7 +1102,7 @@ class Window(QMainWindow):
         self.receiver_ready = False
         self.receiver_button.setEnabled(False)
         self.retry_button.setEnabled(False)
-        self.status.setText(self.tr("Connecting to your tuner…"))
+        self.status_page.set_description(self.tr("Connecting to your tuner…"))
         self.backend_worker = threading.Thread(target=restore, name="receiver-start", daemon=True)
         self.backend_worker.start()
 
@@ -1137,8 +1128,18 @@ class Window(QMainWindow):
             self.pending_channel = connection
             self.state_changed(self.player.state)
 
+    def _settings_blocking_playback(self):
+        dialog = self.settings_dialog
+        if dialog is None:
+            return False
+        if self.settings_interrupted:
+            return True
+        busy = getattr(dialog, "is_busy", None)
+        return bool(busy()) if callable(busy) else False
+
     def select_favourite(self, index):
-        if index < 0 or index >= len(self.catalogue) or self.local_backend is None or not self.receiver_ready:
+        if (index < 0 or index >= len(self.catalogue) or self.local_backend is None
+                or not self.receiver_ready or self._settings_blocking_playback()):
             return
         uuid, name = self.catalogue[index]
         if self._current_channel_uuid and self._current_channel_uuid != uuid:
@@ -1161,13 +1162,18 @@ class Window(QMainWindow):
             self.play_pending()
 
     def play_pending(self):
-        if (not self.shutting_down and self.settings_dialog is None and self.render_ready
+        if (not self.shutting_down and not self._settings_blocking_playback() and self.render_ready
                 and self.pending_channel is not None and self.player.state in ("idle", "error")):
             connection, self.pending_channel = self.pending_channel, None
             self.player.play(connection, self.password)
 
     def configure_receiver(self, *, timeshift=False):
         if self.settings_dialog is not None:
+            if timeshift:
+                self.settings_dialog.show_page("timeshift")
+            self.settings_dialog.show()
+            self.settings_dialog.raise_()
+            self.settings_dialog.activateWindow()
             return
         if self.local_backend is None and not self.demo_mode:
             self.show_error(self.tr("The bundled TV backend is unavailable. Use the AppImage to set up TV."))
@@ -1195,36 +1201,47 @@ class Window(QMainWindow):
                 dialog.show_page("timeshift")
             self.settings_dialog = dialog
             self.settings_interrupted = False
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted and not self.demo_mode and bool(dialog.selected)
-            self.settings_dialog = None
-            if self.shutting_down:
-                return
-            if accepted:
-                self.receiver_ready = True
-                current = self.player.connection
-                self.set_catalogue(dialog.selected)
-                uuid = self.channel_selector.currentData()
-                if (not self.settings_interrupted and current and current.channel_uuid == uuid
-                        and self.player.state in ("loading", "playing")):
-                    # Favourite ordering/metadata does not require a reader or tuner reload.
-                    name = self.catalogue[self.channel_selector.currentIndex()][1]
-                    self.player.connection = replace(current, channel_name=name)
-                    self.preferences = replace(self.preferences, connection=self.player.connection)
-                    self.guide.publish()
-                else:
-                    self.select_favourite(self.channel_selector.currentIndex())
-            elif self.settings_interrupted and self.catalogue:
-                if dialog.source_ready:
-                    self.select_favourite(self.channel_selector.currentIndex())
-                else:
-                    self.receiver_ready = False
-                    self.show_error(self.tr("TV setup could not apply the tuner settings. Open Preferences to retry."))
-            else:
-                self.play_pending()
+            dialog.setModal(False)
+            dialog.finished.connect(lambda result, dlg=dialog: self._finish_receiver_settings(dlg, result))
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
         except (OSError, ValueError):
-            self.show_error(self.tr("Could not open Preferences. Check that your settings folder is readable and try again."))
-        finally:
             self.settings_dialog = None
+            self.show_error(self.tr("Could not open Preferences. Check that your settings folder is readable and try again."))
+
+    def _finish_receiver_settings(self, dialog, result):
+        if self.settings_dialog is not dialog:
+            return
+        interrupted = self.settings_interrupted
+        self.settings_dialog = None
+        self.settings_interrupted = False
+        if self.shutting_down:
+            return
+        accepted = result == QDialog.DialogCode.Accepted and not self.demo_mode and bool(dialog.selected)
+        if accepted:
+            self.receiver_ready = True
+            current = self.player.connection
+            self.set_catalogue(dialog.selected)
+            uuid = self.channel_selector.currentData()
+            if (not interrupted and current and current.channel_uuid == uuid
+                    and self.player.state in ("loading", "playing")):
+                # Favourite ordering/metadata does not require a reader or tuner reload.
+                name = self.catalogue[self.channel_selector.currentIndex()][1]
+                self.player.connection = replace(current, channel_name=name)
+                self.preferences = replace(self.preferences, connection=self.player.connection)
+                self.guide.publish()
+            else:
+                self.select_favourite(self.channel_selector.currentIndex())
+        elif interrupted and self.catalogue:
+            if dialog.source_ready:
+                self.select_favourite(self.channel_selector.currentIndex())
+            else:
+                self.receiver_ready = False
+                self.show_error(self.tr("TV setup could not apply the tuner settings. Open Preferences to retry."))
+        else:
+            self.play_pending()
+        dialog.deleteLater()
 
     def interrupt_for_settings(self, reason, completed):
         if self.shutting_down or self.player.state in ("broken", "stopping"):
@@ -1267,17 +1284,19 @@ class Window(QMainWindow):
 
     def reconnecting_changed(self, attempt, total):
         message = self.reconnect_message(attempt, total)
-        self.status.setText(message)
+        self.status_page.set_description(message)
         self._reconnect_toast = True
         self.show_toast(message)
 
     def show_error(self, message):
         self._reconnect_toast = False
-        self.status.setText(message)
+        self.status_page.set_description(message)
         # Failures remain visible over video and in fullscreen, like a GNOME toast.
         self.show_toast(message)
 
     def play(self):
+        if self._settings_blocking_playback():
+            return
         if not self.demo_mode and (self.local_backend is None or not self.receiver_ready):
             self.configure_receiver()
             return
@@ -1400,6 +1419,9 @@ class Window(QMainWindow):
         self.shutting_down = True
         self.zap_timer.stop()
         self.info_timer.stop()
+        if self.settings_dialog is not None:
+            dialog, self.settings_dialog = self.settings_dialog, None
+            dialog.force_close()
         if self.guide_dialog is not None:
             self.guide_dialog.close()
         self.guide.close()
