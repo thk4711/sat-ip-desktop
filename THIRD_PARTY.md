@@ -1,9 +1,11 @@
 # Third-party licences and source distribution
 
-Original SAT-IP Desktop code is distributed under [MIT](LICENSE). This licence
-does not relicense any dependency. The AppImage is a collection containing
-components under several licences, including GPL and LGPL; it is not an
-MIT-only binary. There is no warranty.
+Original SAT-IP Desktop code is distributed under [MIT](LICENSE). Because the
+source repository and Python wheel also include unmodified Adwaita symbolic
+icons under LGPLv3, package metadata declares `MIT AND LGPL-3.0-only`. This
+does not relicense any dependency. Standalone binaries (AppImage and Flatpak)
+are collections containing additional components under several licences,
+including GPL and LGPL; they are not MIT-only binaries. There is no warranty.
 
 ## Components
 
@@ -32,27 +34,32 @@ respective rights holders.
 
 Full GPL/LGPL texts for source-checkout users are in [licenses](licenses/README.md).
 For the AppImage, the authoritative per-component notices are inside
-`usr/share/licenses/` and in the release asset `LICENSES.tar.gz`. Debian notices
-that refer to `/usr/share/common-licenses` can be read using the included
-`licenses/common/` directory. Upstream source notices are included without
-discarding notices for embedded third-party code.
+`usr/share/licenses/` and in the release asset `LICENSES.tar.gz` (and
+`LICENSES-aarch64.tar.gz` for ARM64 releases). Debian notices that refer to
+`/usr/share/common-licenses` can be read using the included `licenses/common/`
+directory. Upstream source notices are included without discarding notices for
+embedded third-party code.
 
-## Release source assets
+## Release source assets (AppImage)
 
 Always distribute the following **together**, from the same successful build:
 
-- The AppImage and `SHA256SUMS`.
+- The AppImage(s), matching `.AppImage.zsync` delta metadata file(s) and
+  `SHA256SUMS`.
 - `desktop-build-sources.tar.gz`: allowlisted application source, build scripts,
   source manifest, exact Tvheadend archive, discovery patch and runtime source.
-- `third-party-sources.tar.gz`: exact Debian source packages (`.dsc`, original
-  archives and Debian changes/patches) fetched from the pinned
-  `snapshot.debian.org` timestamp recorded in `dependency-sources.json`, pinned
+- `third-party-sources.tar.gz` (and `third-party-sources-aarch64.tar.gz` in
+  combined x86-64 + ARM64 releases): exact Debian source packages (`.dsc`,
+  original archives and Debian changes/patches) fetched from the pinned
+  `snapshot.debian.org` timestamp recorded in `dependency-sources.json`
+  (Debian 12 baseline for x86-64; Debian 13 baseline for ARM64), pinned
   CPython 3.13, Qt module/PySide6, python-mpv, ICU and Adwaita source archives,
-  plus a nested `runtime-build-sources.tar.gz`
-  containing launcher sources, matching Alpine recipes/patches, verified
-  static-library source downloads and `runtime-build.json`.
+  plus a nested `runtime/runtime-build-sources.tar.gz` containing launcher
+  sources, matching Alpine recipes/patches, verified static-library source
+  downloads and `runtime-build.json`.
 - `dependency-sources.json`, `source-manifest.json`, `BUILD-PACKAGES.txt`,
-  `requirements-appimage.txt`, `LICENSES.tar.gz` and this guide.
+  `requirements-appimage.txt`, `LICENSES.tar.gz` (and their `-aarch64`
+  counterparts in combined multi-architecture releases), plus this guide.
 
 The source collector checks installed Debian source versions, Debian source
 checksums, upstream SHA256 pins, required package notices and known Qt library
@@ -66,20 +73,47 @@ whose build inventory is unknown.
 ## Rebuilding and replacing LGPL components
 
 Extract `desktop-build-sources.tar.gz`, then run `bash packaging/build-appimage.sh`
-as described in [packaging](packaging/README.md). For Debian components, unpack
-the corresponding `.dsc` with `dpkg-source -x` and use its `debian/rules` and
+(or `bash packaging/build-appimage.sh --arch aarch64` for ARM64) as described
+in [packaging](packaging/README.md). For Debian components, unpack the
+corresponding `.dsc` with `dpkg-source -x` and use its `debian/rules` and
 build dependencies (`apt-get build-dep` / `dpkg-buildpackage`). The archive
 contains the Debian patches, not just upstream releases. For Qt/PySide6, use
 the supplied upstream build instructions and wheel-building scripts. ICU and
 the other upstream archives likewise retain their build instructions.
 
 The app uses dynamically loaded shared libraries. You may extract the AppImage
-with `--appimage-extract`, replace compatible libraries/Python bindings in
-`squashfs-root/usr/lib/`, and run `squashfs-root/AppRun`. No signature check
-prevents running this modified copy. Rebuild the AppImage with the supplied
-packaging scripts if desired. Reverse engineering for debugging modifications
-to LGPL components is not prohibited. Library/API compatibility remains your
-responsibility; do not replace the host graphics drivers inside the package.
+with `--appimage-extract`, replace compatible libraries/Python bindings under
+`squashfs-root/usr/lib/` (including
+`squashfs-root/usr/lib/python3.13/site-packages/PySide6/Qt/lib/` for Qt
+libraries and `squashfs-root/usr/lib/fallback/<soname>/` for hardware-decoding
+loader fallbacks used when absent on the host), and run `squashfs-root/AppRun`.
+No signature check prevents running this modified copy. Rebuild the AppImage
+with the supplied packaging scripts if desired. Reverse engineering for
+debugging modifications to LGPL components is not prohibited. Library/API
+compatibility remains your responsibility; do not replace the host graphics
+drivers inside the package.
+
+## Flatpak manifest
+
+The repository also includes a local Flatpak manifest
+(`packaging/flatpak/io.github.satip_desktop.SatipDesktop.yml`) built by
+`packaging/build-flatpak.sh`. Its component set differs from the AppImage:
+
+- It uses the `org.freedesktop.Platform//25.08` runtime (which supplies
+  Python, FFmpeg, fonts and base platform libraries) instead of bundling Debian
+  packages or a standalone CPython 3.13 runtime.
+- It compiles `tvheadend` (with `patch-tvheadend.py`), `dtv-scan-tables`
+  (from upstream Git), `libass`, `libplacebo` (including its Git submodules),
+  `libXpresent` and `libmpv` directly from pinned upstream sources, and
+  installs pinned `PySide6-Essentials`, `shiboken6` and `python-mpv` wheels.
+
+The Flatpak build is currently an unqualified local packaging target and is not
+wired into the GitHub release workflow or the AppImage source/licence collector
+(`collect-sources.py` / `verify-release.py`). The manifest currently installs
+only `satip-desktop-MIT.txt`, `tvheadend.txt` and this file under
+`/app/usr/share/licenses/`; before publishing any `.flatpak` binary, install
+per-component notices and provide corresponding sources for every bundled
+Flatpak module.
 
 ## Maintainer review before publishing
 
