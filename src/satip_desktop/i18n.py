@@ -2,7 +2,6 @@
 from collections.abc import Mapping
 import os
 from pathlib import Path
-from typing import Any
 
 from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
 
@@ -55,7 +54,7 @@ def resolve_ui_language(
 
 
 def remove_translations(app: QCoreApplication) -> None:
-    """Remove any translators previously installed by this module."""
+    """Remove translators installed by this module."""
     existing = getattr(app, "_satip_translators", None)
     if isinstance(existing, list):
         for translator in existing:
@@ -98,10 +97,3 @@ def install_translations(
     app._satip_translators = installed  # type: ignore[attr-defined]
     app._satip_language = language  # type: ignore[attr-defined]
     return language
-
-
-def active_ui_language(app: Any = None) -> str:
-    target = app if app is not None else QCoreApplication.instance()
-    if target is None:
-        return "en"
-    return str(getattr(target, "_satip_language", "en"))

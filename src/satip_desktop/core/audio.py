@@ -2,7 +2,6 @@
 from collections.abc import Collection
 from typing import Any
 
-GERMAN = ("deu", "ger", "de")
 CODECS = ("mp2", "ac3", "eac3", "aac")
 
 
@@ -27,7 +26,7 @@ def choose_track(
     tracks: list[dict[str, Any]] | None,
     saved_pid: int | None,
     multichannel: bool,
-    languages: Collection[str] | None = GERMAN,
+    languages: Collection[str] | None = None,
     *,
     deterministic: bool = False,
     include_accessibility: bool = False,

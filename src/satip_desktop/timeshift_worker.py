@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from urllib.request import build_opener, ProxyHandler
 
-from satip_desktop.core.rolling import capture, copy_disk
+from satip_desktop.core.capture import capture, copy_disk
 from .resources import ffmpeg_binary
 from .stream import NoRedirect
 from .timeshift_storage import LocalStorage

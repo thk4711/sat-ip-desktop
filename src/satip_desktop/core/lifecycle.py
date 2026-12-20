@@ -21,12 +21,3 @@ async def complete[T](future: asyncio.Future[T]) -> T:
             future.exception()
         raise asyncio.CancelledError
     return future.result()
-
-
-async def stop_task(task: asyncio.Task | None) -> None:
-    """Request cancellation once; every stopper joins the same cleanup."""
-    if task is None:
-        return
-    if not task.done() and not task.cancelling():
-        task.cancel()
-    await complete(asyncio.gather(task, return_exceptions=True))

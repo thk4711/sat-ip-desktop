@@ -27,7 +27,6 @@ _PORTABLE_PREF_FIELDS = (
     "ui_language",
 )
 
-
 def build_backup(
     preferences: Preferences,
     source: dict[str, Any] | None,

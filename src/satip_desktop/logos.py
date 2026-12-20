@@ -634,25 +634,6 @@ class LogoStore:
                     return blob
         return ""
 
-    def resolve_path(
-        self,
-        service_ref: str = "",
-        channel_name: str = "",
-        *,
-        dark_ui: bool = False,
-    ) -> Path | None:
-        if not self.available():
-            return None
-        preferred = "dark_ui" if dark_ui else "light_ui"
-        fallback = "light_ui" if dark_ui else "dark_ui"
-        for theme in (preferred, fallback):
-            blob_hash = self._lookup_hash(theme, service_ref, channel_name)
-            if blob_hash:
-                candidate = self.directory / "blobs" / theme / f"{blob_hash}.png"
-                if candidate.is_file() and not candidate.is_symlink():
-                    return candidate
-        return None
-
     def pixmap(
         self,
         service_ref: str = "",

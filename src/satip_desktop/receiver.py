@@ -1,4 +1,4 @@
-"""Owned-backend SAT-IP setup/scanning. No appliance leases or root helpers."""
+"""Owned-backend SAT-IP tuner setup, scanning and favourite management."""
 from collections.abc import Callable, Iterable
 import json
 from pathlib import Path
@@ -125,20 +125,6 @@ class Receiver:
                 except ValueError:
                     raise ValueError("Cannot read your saved satellite selection.") from None
             value = {**value, "satellites": normalized}
-        # Older profiles saved the selection only in Tvheadend's database.
-        if not value.get("frontend"):
-            configured = []
-            for path in (self.backend.directory / "tvheadend/input/satip/adapters").glob("*"):
-                adapter = json.loads(path.read_text())
-                for name, frontend in adapter.get("frontends", {}).items():
-                    if frontend.get("enabled") and frontend.get("type") == "DVB-S":
-                        for sat in frontend.get("satconf", []):
-                            if sat.get("enabled") and sat.get("networks"):
-                                configured.append({"frontend": frontend["uuid"], "name": name,
-                                                   "position": sat["position"],
-                                                   "device_uuid": adapter.get("device_uuid", "")})
-            if len(configured) == 1:
-                value = {**value, **configured[0]}
         return value
 
     def satellite_for(self, position: int, selection: dict[str, Any] | None = None) -> str:
@@ -641,7 +627,7 @@ class Receiver:
         if not getattr(self.backend, "running", False) or not hasattr(self.backend, "api"):
             return refs
 
-        # 2. Enrich missing channels (e.g. older profiles) from the live Tvheadend API.
+        # 2. Enrich any remaining channels from the live Tvheadend API.
         try:
             api = self.backend.api()
             networks = {

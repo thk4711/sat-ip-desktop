@@ -148,14 +148,6 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def zsync_command(zsync_url: str, existing_appimage: str | None = None) -> str:
-    """Format a safe shell command for updating an AppImage via zsync."""
-    safe_url = validate_release_url(zsync_url)
-    if existing_appimage:
-        return f"zsync -i {existing_appimage!r} {safe_url}"
-    return f"zsync {safe_url}"
-
-
 def check_for_updates(
     current_version: str,
     *,

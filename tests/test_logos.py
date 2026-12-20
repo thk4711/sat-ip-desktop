@@ -235,7 +235,7 @@ class LogoCoreTests(unittest.TestCase):
             parse_picons_release(bad_url_meta)
 
     def test_download_verify_deduplicate_lookup_and_remove(self):
-        api_url, url_map, imgs = _build_release_fixture()
+        api_url, url_map, _imgs = _build_release_fixture()
         events = []
         with tempfile.TemporaryDirectory() as tmp:
             cache_dir = Path(tmp) / "satip-desktop" / "logos"
@@ -256,25 +256,23 @@ class LogoCoreTests(unittest.TestCase):
             self.assertTrue(store.available())
             self.assertEqual(store.status().tag, "2026-12-12--19-02-21")
 
+            def pixel(pm):
+                self.assertIsNotNone(pm)
+                return pm.toImage().pixelColor(0, 0).getRgb()
+
             # Exact SRP match respects light vs dark UI theme.
-            p_light = store.resolve_path("1_0_19_283D_3FB_1_C00000_0_0_0", "Unknown", dark_ui=False)
-            p_dark = store.resolve_path("1_0_19_283D_3FB_1_C00000_0_0_0", "Unknown", dark_ui=True)
-            self.assertEqual(p_light.read_bytes(), imgs["light_ard"])
-            self.assertEqual(p_dark.read_bytes(), imgs["dark_ard"])
+            self.assertEqual(pixel(store.pixmap("1_0_19_283D_3FB_1_C00000_0_0_0", "Unknown", dark_ui=False)), (10, 20, 30, 255))
+            self.assertEqual(pixel(store.pixmap("1_0_19_283D_3FB_1_C00000_0_0_0", "Unknown", dark_ui=True)), (240, 245, 250, 255))
 
             # Hardlink alias resolved properly.
-            p_alias = store.resolve_path("1_0_1_283E_3FB_1_C00000_0_0_0", "", dark_ui=False)
-            self.assertEqual(p_alias.read_bytes(), imgs["light_ard"])
+            self.assertEqual(pixel(store.pixmap("1_0_1_283E_3FB_1_C00000_0_0_0", "", dark_ui=False)), (10, 20, 30, 255))
 
             # Wildcard service-type SRP fallback (stype 1F instead of 19).
-            p_wild = store.resolve_path("1_0_1F_2B66_3F3_1_C00000_0_0_0", "", dark_ui=False)
-            self.assertEqual(p_wild.read_bytes(), imgs["light_zdf"])
+            self.assertEqual(pixel(store.pixmap("1_0_1F_2B66_3F3_1_C00000_0_0_0", "", dark_ui=False)), (200, 90, 10, 255))
 
             # UTF8-SNP fallback (exact & HD-stripped).
-            p_snp = store.resolve_path("", "Das Erste HD", dark_ui=True)
-            self.assertEqual(p_snp.read_bytes(), imgs["dark_ard"])
-            p_snp_strip = store.resolve_path("", "ARTE HD", dark_ui=False)
-            self.assertEqual(p_snp_strip.read_bytes(), imgs["light_zdf"])
+            self.assertEqual(pixel(store.pixmap("", "Das Erste HD", dark_ui=True)), (240, 245, 250, 255))
+            self.assertEqual(pixel(store.pixmap("", "ARTE HD", dark_ui=False)), (200, 90, 10, 255))
 
             # Remove cleans up completely.
             self.assertTrue(remove_picons(cache_dir))

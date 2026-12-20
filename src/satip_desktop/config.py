@@ -128,6 +128,8 @@ def load_preferences(path: Path) -> Preferences:
         if path.stat().st_size > 16384:
             raise ValueError
         values = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(values, dict):
+            raise ValueError
         return Preferences(**{**values, "connection": Connection(**values["connection"])}).validate()
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise ValueError("Cannot read desktop preferences; the existing file was not changed") from None

@@ -1,3 +1,3 @@
-"""Desktop frontend; no appliance services are started on import."""
+"""SAT-IP Desktop application package."""
 
 __version__ = "0.1.0rc1"

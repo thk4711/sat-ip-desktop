@@ -69,7 +69,7 @@ def satellite_label(orbital_pos: str, fallback_name: str = "") -> str:
 
 def network_name(orbital_pos: str) -> str:
     pos = normalize_orbital_pos(orbital_pos)
-    # Keep the historical name for Astra 19.2E so existing profiles reuse their network.
+    # Astra 19.2E uses the canonical network label.
     if pos == DEFAULT_SATELLITE:
         return "SAT-IP Desktop Astra 19.2E"
     return f"SAT-IP Desktop {pos}"

@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from satip_desktop.core.errors import IPCError
-from satip_desktop.core.rolling import RollingBuffer, retained, RESERVE, SEGMENT_BYTES
+from satip_desktop.core.rolling import RollingBuffer
+from satip_desktop.core.ts_utils import RESERVE, SEGMENT_BYTES, retained
 from satip_desktop.core.timeshift import Timeshift
 from satip_desktop.config import Preferences
 from satip_desktop.resources import ffmpeg_binary
@@ -60,7 +61,7 @@ class StorageTests(unittest.TestCase):
                 cleanup_runtime(directory)
             self.assertFalse(directory.exists())
 
-    def test_local_storage_is_private_without_usb_readiness_and_does_not_write_media(self):
+    def test_local_storage_is_private_and_does_not_write_media(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "history"
             storage = LocalStorage(root)
@@ -272,11 +273,10 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("fork", buffer.process_command)
         self.assertEqual(buffer.storage_directory, engine.storage.directory)
 
-    async def test_failure_notices_use_local_storage_wording_directly(self):
+    async def test_failure_notices_report_local_storage_unavailability(self):
         ts = Timeshift(storage_provider=lambda: None)
         ipc = SimpleNamespace(closed=False, command=AsyncMock(), get=AsyncMock())
         text = await ts.action(ipc, "pause")
-        self.assertNotIn("USB", text)
         self.assertIn("local storage", text)
         ts_no_provider = Timeshift()
         self.assertIsNone(ts_no_provider.storage())

@@ -15,7 +15,6 @@ from satip_desktop.updates import (
     parse_release_payload,
     parse_version,
     validate_release_url,
-    zsync_command,
 )
 
 
@@ -93,7 +92,6 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(arm64.available)
         self.assertTrue(arm64.asset_name.endswith("aarch64.AppImage"))
         self.assertTrue(arm64.zsync_url.endswith("aarch64.AppImage.zsync"))
-        self.assertIn("zsync -i", zsync_command(arm64.zsync_url, "old.AppImage"))
 
     def test_check_for_updates_enforces_size_limit_and_handles_responses(self):
         payload = json.dumps({"tag_name": "v0.3.0", "html_url": "https://example.org/releases/v0.3.0"}).encode()

@@ -81,7 +81,7 @@ def server_identity(value: Any) -> str:
 
 
 def parse_description(content: bytes, url: str) -> dict[str, Any]:
-    # Lazy import also keeps the root supervisor independent of XML packages.
+    # Import XML parser on demand.
     from xml.parsers import expat
     if len(content) > MAX_DESCRIPTION:
         raise ValueError("SAT-IP description is too large")

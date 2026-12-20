@@ -16,7 +16,6 @@ from satip_desktop.dialogs import AboutDialog, ProgrammePopover, ShortcutsDialog
 from satip_desktop.epg import ProgrammeGuide, genre_name, programme_text
 from satip_desktop.guide_dialog import GuideDialog
 from satip_desktop.i18n import (
-    active_ui_language,
     install_translations,
     normalize_ui_language,
     remove_translations,
@@ -81,7 +80,6 @@ class I18nTests(unittest.TestCase):
     def test_german_and_english_translations_apply_across_ui(self):
         lang = install_translations(APP, "de", env={})
         self.assertEqual(lang, "de")
-        self.assertEqual(active_ui_language(APP), "de")
 
         self.assertEqual(language_name("und"), "Unbekannt / nicht angegeben")
         self.assertEqual(channel_count(1), "1 Sender")
@@ -112,6 +110,7 @@ class I18nTests(unittest.TestCase):
         labels = [w.text() for w in shortcuts.findChildren(QLabel)]
         self.assertIn("Wiedergabe", labels)
         self.assertIn("Vollbild umschalten", labels)
+        self.assertIn("Vollbild verlassen", labels)
         shortcuts.close()
 
         popover = ProgrammePopover()

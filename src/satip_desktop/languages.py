@@ -1,4 +1,4 @@
-"""Broadcast language identities, independent of the GUI and appliance policy."""
+"""Broadcast language code normalization and display names."""
 import re
 from PySide6.QtCore import QCoreApplication, QLocale
 
@@ -15,7 +15,7 @@ def normalize_language(value):
 
 
 def channel_languages(entry):
-    # Pre-extension catalogues contained only channels with German audio.
+    # Default to German when a catalogue entry omits explicit language tags.
     return set(entry.get("languages", ["deu"]))
 
 

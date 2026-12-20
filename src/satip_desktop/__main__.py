@@ -1,4 +1,4 @@
-"""Desktop entry point. Never start appliance services or grab global input."""
+"""Command-line entry point for SAT-IP Desktop."""
 import argparse
 from pathlib import Path
 import sys
@@ -103,7 +103,7 @@ def main():
     except ImportError:
         print("Install this project with scripts/setup.sh (see README.md).", file=sys.stderr)
         return 1
-    # Request desktop OpenGL rather than relying on X11 window-ID embedding.
+    # Request desktop OpenGL 3.2 Core Profile for libmpv rendering.
     surface = QSurfaceFormat()
     surface.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
     surface.setVersion(3, 2)

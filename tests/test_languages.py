@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from satip_desktop.core.backend import candidate as appliance_candidate
+from satip_desktop.core.backend import candidate as core_candidate
 from satip_desktop.core.audio import choose_track
 from satip_desktop.config import Preferences, load_preferences, save_preferences
 from satip_desktop.languages import normalize_language, language_counts
@@ -22,15 +22,15 @@ class LanguagePolicyTests(unittest.TestCase):
                 {"type": "AC3", "language": "fre", "audio_type": 0, "pid": 43},
                 {"type": "AAC", "audio_type": 0, "pid": 44}]
 
-    def test_desktop_retains_all_eligible_audio_and_appliance_stays_german_only(self):
+    def test_candidate_retains_all_eligible_audio_and_filters_by_language(self):
         result = candidate(self.service(), self.streams())
         self.assertEqual(result["languages"], ["eng", "fra", "und"])
         self.assertEqual({track["pid"] for track in result["audio_tracks"]}, {42, 43, 44})
-        self.assertIsNone(appliance_candidate(self.service(), self.streams()))
+        self.assertIsNone(core_candidate(self.service(), self.streams(), languages=("deu", "ger", "de")))
         streams = self.streams()
         streams[1]["language"] = "ger"
-        self.assertNotIn("audio_tracks", appliance_candidate(self.service(), streams))
-        self.assertNotIn("languages", appliance_candidate(self.service(), streams))
+        filtered = core_candidate(self.service(), streams, languages=("deu", "ger", "de"))
+        self.assertEqual([track["pid"] for track in filtered["audio_tracks"]], [42])
 
     def test_encryption_unsupported_video_and_accessibility_stay_excluded(self):
         for changes in ({"encrypted": True}, {"encrypted": None}, {"caid": [1]}, {"enabled": False}):
@@ -54,12 +54,12 @@ class LanguagePolicyTests(unittest.TestCase):
         self.assertEqual(language_counts([{"languages": ["deu", "eng", "eng"]},
                                          {"languages": ["eng"]}, {}]), {"deu": 2, "eng": 2})
 
-    def test_appliance_track_selection_still_rejects_other_languages_and_ties(self):
+    def test_track_selection_filters_languages_and_rejects_ambiguous_ties(self):
         track = {"type": "audio", "lang": "eng", "codec": "mp2", "src-id": 42,
                  "visual-impaired": False, "hearing-impaired": False, "external": False}
-        self.assertIsNone(choose_track([track], None, False))
+        self.assertIsNone(choose_track([track], None, False, languages=("deu",)))
         track["lang"] = "deu"
-        self.assertIsNone(choose_track([track, {**track, "src-id": 43}], None, False))
+        self.assertIsNone(choose_track([track, {**track, "src-id": 43}], None, False, languages=("deu",)))
 
     def test_preferences_roundtrip_migration_and_validation(self):
         with tempfile.TemporaryDirectory() as directory:

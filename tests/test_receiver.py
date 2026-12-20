@@ -112,23 +112,6 @@ class ReceiverTests(unittest.TestCase):
         self.api.request.side_effect = request
         self.assertEqual(self.receiver.tuners(), [("dvbs", "Tuner — DVB-S")])
 
-    def test_legacy_profile_recovers_selected_frontend_and_satellite_input(self):
-        root = self.backend.directory
-        private_json(root / "source.json", {"url": "http://receiver/desc.xml"})
-        private_json(root / "tvheadend/input/satip/adapters/device", {
-            "device_uuid": "device", "frontends": {
-                "DVB-S #1": {"enabled": False, "type": "DVB-S"},
-                "DVB-S #2": {"enabled": True, "type": "DVB-S", "uuid": "b" * 32,
-                              "satconf": [{"enabled": True, "position": 3, "networks": ["network"]}]}}})
-        value = self.receiver.selection()
-        self.assertEqual(value["frontend"], "b" * 32)
-        self.assertEqual(value["position"], 3)
-        self.assertEqual(value["device_uuid"], "device")
-        self.backend.source = value["url"]
-        self.receiver.remember(value["frontend"], value["name"], value["position"])
-        restarted = Receiver(self.backend, root / "tables")
-        self.assertEqual(restarted.selection(), value)
-
     def test_restart_finds_same_device_at_new_address_among_multiple_servers(self):
         saved = {"url": "http://old-address/desc.xml", "frontend": "tuner",
                  "device_uuid": "same-device", "name": "My tuner", "position": 2}

@@ -1,15 +1,15 @@
-"""Private local disk history and verified tmpfs prebuffer, never appliance mounts."""
+"""Private local disk history and verified tmpfs prebuffer storage."""
 import os
 from pathlib import Path
 import re
 import tempfile
 
-from satip_desktop.core.rolling import (RAM_BYTES, RAM_RESERVE, RESERVE, SEGMENT_BYTES, SESSION,
-                                      cleanup, process_start, ram_storage)
+from satip_desktop.core.ts_utils import (RAM_BYTES, RAM_RESERVE, RESERVE, SEGMENT_BYTES, SESSION,
+                                       cleanup, process_start, ram_storage)
 from satip_desktop.core.state import atomic_json, boot_id, read_json
 
 RUNTIME = re.compile(r"satip-desktop-[a-z0-9_]{8}")
-INDEX = re.compile(r"(?:rolling|disk|usb)-[0-9a-f]{32}\.json")
+INDEX = re.compile(r"(?:rolling|disk)-[0-9a-f]{32}\.json")
 
 
 class StorageUnavailable(OSError):
@@ -112,7 +112,7 @@ def ram_directory():
 def remove_runtime(directory):
     # Only bounded metadata remains after RollingBuffer has stopped its owned children.
     for path in directory.iterdir():
-        if path.name in ("last-disk-failure.json", "last-usb-failure.json", "last-capture-failure.json", "desktop-owner.json") and not path.is_symlink():
+        if path.name in ("last-disk-failure.json", "last-capture-failure.json", "desktop-owner.json") and not path.is_symlink():
             path.unlink()
     directory.rmdir()
 

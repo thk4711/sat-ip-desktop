@@ -2,9 +2,6 @@
 from collections.abc import Collection
 from typing import Any
 
-from .audio import GERMAN
-
-
 class BackendError(Exception):
     pass
 
@@ -12,7 +9,7 @@ class BackendError(Exception):
 def candidate(
     service: dict[str, Any],
     streams: list[dict[str, Any]],
-    languages: Collection[str] | None = GERMAN,
+    languages: Collection[str] | None = None,
 ) -> dict[str, Any] | None:
     # Fail closed for unknown/encrypted status; CA components independently exclude.
     if service.get("encrypted") is not False or not service.get("enabled") or service.get("caid"):
@@ -37,10 +34,7 @@ def candidate(
             "name": service.get("svcname") or "Unnamed channel",
             "video": "mpeg2" if video["type"] == "MPEG2VIDEO" else "h264",
             "audio_pid": audio[0]["pid"], "encrypted": False}
-    if languages is None:
-        # Desktop callers retain every eligible track for post-scan filtering.
-        # Appliance callers keep their German-only policy and catalogue schema.
-        result["audio_tracks"] = [{"pid": s["pid"], "language": s.get("language"),
-                                   "codec": s["type"], "audio_type": s["audio_type"]}
-                                  for s in audio]
+    result["audio_tracks"] = [{"pid": s["pid"], "language": s.get("language"),
+                               "codec": s["type"], "audio_type": s["audio_type"]}
+                              for s in audio]
     return result

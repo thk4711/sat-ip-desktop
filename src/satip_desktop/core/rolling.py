@@ -8,7 +8,6 @@ import asyncio
 from collections import deque
 import json
 import logging
-import math
 import os
 from pathlib import Path
 import secrets
@@ -18,60 +17,20 @@ import sys
 import time
 from typing import Any
 
-from .capture import CaptureFeed, LiveQueue, capture, copy_disk
+from .capture import LiveQueue, capture, copy_disk
 from .state import atomic_json, read_json
 from .ts_utils import (
-    FEED_BLOCK,
-    MAX_SEGMENTS,
     NAME,
     PTS_WRAP,
-    RAM_BYTES,
-    RAM_RESERVE,
-    RAM_SECONDS,
-    RAM_SEGMENTS,
     RAW_BYTES,
     RAW_SECONDS,
-    RESERVE,
-    SEGMENT_BYTES,
     SESSION,
-    capture_notice,
     cleanup,
-    first_video_pts,
     process_start,
     ram_storage,
-    removed_segments,
-    retained,
-    retained_ram,
 )
 
-__all__ = [
-    "CaptureFeed",
-    "FEED_BLOCK",
-    "LiveQueue",
-    "MAX_SEGMENTS",
-    "NAME",
-    "PTS_WRAP",
-    "RAM_BYTES",
-    "RAM_RESERVE",
-    "RAM_SECONDS",
-    "RAM_SEGMENTS",
-    "RAW_BYTES",
-    "RAW_SECONDS",
-    "RESERVE",
-    "RollingBuffer",
-    "SEGMENT_BYTES",
-    "SESSION",
-    "capture",
-    "capture_notice",
-    "cleanup",
-    "copy_disk",
-    "first_video_pts",
-    "process_start",
-    "ram_storage",
-    "removed_segments",
-    "retained",
-    "retained_ram",
-]
+__all__ = ["RollingBuffer"]
 
 LOG = logging.getLogger(__name__)
 
@@ -100,9 +59,6 @@ class RollingBuffer:
         self.segment_by_name: dict[str, dict[str, Any]] = {}
         self.timeline_sources: tuple[list[dict[str, Any]], list[dict[str, Any]] | None] | None = None
         self.archive_read: asyncio.Task[tuple[bytes | None, OSError | None]] | None = None
-        self.archive_reads: int = 0
-        self.archive_read_seconds: float = 0.0
-        self.archive_read_max: float = 0.0
         self.config: dict[str, Any] | None = None
         self.error: str = ""
         self.origin: float = 0.0
@@ -112,10 +68,6 @@ class RollingBuffer:
         self.capture_health: dict[str, Any] = {}
         self.capture_health_at: float | None = None
         self.capture_failure: dict[str, Any] = {}
-        self.raw_at: float | None = None
-        self.raw_received: int = 0
-        self.live_sent: int = 0
-        self.live_sent_at: float | None = None
         self.ram_segments: list[dict[str, Any]] = []
         self.disk_segments: list[dict[str, Any]] = []
         self.disk_process: asyncio.subprocess.Process | None = None
@@ -194,8 +146,6 @@ class RollingBuffer:
         try:
             while data := await self.raw_reader.read(64 * 1024):
                 now = time.monotonic()
-                self.raw_at = now
-                self.raw_received += len(data)
                 self.raw_preroll.append((now, data))
                 self.raw_bytes += len(data)
                 while self.raw_preroll and (self.raw_bytes > RAW_BYTES or now - self.raw_preroll[0][0] > RAW_SECONDS):
@@ -223,29 +173,6 @@ class RollingBuffer:
                     queue.get_nowait()
                 queue.put_nowait(None)
 
-    def diagnostics(self):
-        now = time.monotonic()
-        health = {"relay_worker_pid": self.worker.process.pid if self.worker and self.worker.process else None,
-                  "relay_capture_pid": self.process.pid if self.process else None,
-                  "relay_bytes": self.raw_received,
-                  "relay_age": round(now - self.raw_at, 3) if self.raw_at is not None else None,
-                  "relay_overflow": self.raw_overflow,
-                  "relay_queue_chunks": max((q.qsize() for q in self.live_clients.values()), default=0)}
-        health.update(relay_queue_bytes=max((q.bytes for q in self.live_clients.values()), default=0),
-                      relay_clients=len(self.live_clients), relay_sent_bytes=self.live_sent,
-                      relay_send_age=round(now - self.live_sent_at, 3) if self.live_sent_at is not None else None)
-        health.update(archive_reads=self.archive_reads,
-                      archive_read_seconds=round(self.archive_read_seconds, 3),
-                      archive_read_max_seconds=round(self.archive_read_max, 3),
-                      archive_read_pending=self.archive_read is not None)
-        # Only fixed numeric fields, never paths, authentication or raw metadata.
-        for name in ("upstream_bytes", "upstream_age", "capture_write_age", "capture_queue_chunks",
-                     "capture_queue_bytes", "capture_queue_peak_bytes"):
-            value = self.capture_health.get(name)
-            health[name] = (value if isinstance(value, (int, float)) and not isinstance(value, bool)
-                            and math.isfinite(value) else None)
-        return health
-
     async def serve_live(self, writer):
         queue = LiveQueue()
         initial = [data for _, data in self.raw_preroll]
@@ -254,16 +181,12 @@ class RollingBuffer:
             for chunk in initial:
                 writer.write(chunk)
                 await writer.drain()
-                self.live_sent += len(chunk)
-                self.live_sent_at = time.monotonic()
             while not self.raw_error:
                 data = await queue.get()
                 if data is None:
                     break
                 writer.write(data)
                 await writer.drain()
-                self.live_sent += len(data)
-                self.live_sent_at = time.monotonic()
         finally:
             self.live_clients.pop(writer, None)
 
@@ -404,26 +327,20 @@ class RollingBuffer:
             search_dirs.append(self.disk_directory)
         if self.directory is not None:
             search_dirs.append(self.directory)
-        started = time.monotonic()
         directories = tuple(search_dirs)
 
         def read():
             try:
                 return self.read_segment(item, directories), None
             except OSError as error:
-                # Carry expected expiry/I/O errors as data. Python 3.14 logs
-                # exceptions in shielded tasks after their waiter is cancelled,
-                # even when another owner explicitly retrieves that exception.
+                # Carry expected expiry/I/O errors as data so cancelled waiters
+                # do not emit unretrieved-exception warnings.
                 return None, error
 
         task = asyncio.create_task(asyncio.to_thread(read))
         self.archive_read = task
 
         def finished(done):
-            elapsed = time.monotonic() - started
-            self.archive_reads += 1
-            self.archive_read_seconds += elapsed
-            self.archive_read_max = max(self.archive_read_max, elapsed)
             if self.archive_read is done:
                 self.archive_read = None
             # Retrieve errors even if the owning socket was cancelled.
