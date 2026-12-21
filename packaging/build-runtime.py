@@ -1,4 +1,5 @@
 """Build the AppImage launcher and retain sources for every static dependency."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,10 +10,59 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
+import urllib.request
+
+ALPINE_DISTFILES_MIRROR = "https://distfiles.alpinelinux.org/distfiles/v3.21"
 
 
 def command(*args, cwd=None, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
+
+
+def prefetch_alpine_mirror(recipe, distfiles_cache):
+    """Prefetch missing remote APKBUILD distfiles from Alpine's official mirror, verified by SHA-512."""
+    expected = {}
+    sums_text = subprocess.check_output(
+        ["bash", "-c", '. ./APKBUILD; printf "%s\n" "$sha512sums"'],
+        cwd=recipe, text=True)
+    for line in sums_text.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            expected[parts[1]] = parts[0]
+    sources_text = subprocess.check_output(
+        ["bash", "-c", '. ./APKBUILD; for s in $source; do printf "%s\n" "$s"; done'],
+        cwd=recipe, text=True)
+    for entry in sources_text.splitlines():
+        entry = entry.strip()
+        if not entry:
+            continue
+        if "::" in entry:
+            name, uri = entry.split("::", 1)
+        else:
+            uri = entry
+            name = uri.rsplit("/", 1)[-1]
+        if not uri.startswith(("http://", "https://", "ftp://")):
+            continue
+        if Path(name).name != name or name not in expected:
+            continue
+        target = distfiles_cache / name
+        if target.is_file():
+            continue
+        mirror_url = f"{ALPINE_DISTFILES_MIRROR}/{name}"
+        part = distfiles_cache / (name + ".mirror.part")
+        try:
+            with urllib.request.urlopen(mirror_url, timeout=30) as response, part.open("wb") as dst:
+                shutil.copyfileobj(response, dst)
+            with part.open("rb") as stream:
+                actual = hashlib.file_digest(stream, "sha512").hexdigest()
+            if actual == expected[name]:
+                part.replace(target)
+                print(f"Prefetched verified Alpine distfile: {name}")
+            else:
+                part.unlink(missing_ok=True)
+        except (urllib.error.URLError, TimeoutError, OSError):
+            part.unlink(missing_ok=True)
 
 
 def installed_packages():
@@ -76,6 +126,7 @@ def build(source, output):
                 cwd=recipe, text=True)
             if recipe_version != version:
                 raise ValueError("Alpine package/source mismatch: " + origin + " " + version + " != " + recipe_version)
+            prefetch_alpine_mirror(recipe, distfiles_cache)
             command("abuild", "-F", "fetch", "verify", cwd=recipe, env=environment)
             names = subprocess.check_output(
                 ["bash", "-c", ". ./APKBUILD; printf '%s\n' \"$sha512sums\""],
