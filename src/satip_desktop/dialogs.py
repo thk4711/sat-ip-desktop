@@ -40,7 +40,7 @@ SHORTCUTS = (
         ("Space", QT_TRANSLATE_NOOP("ShortcutsDialog", "Pause or resume")),
         ("Page Up / Page Down", QT_TRANSLATE_NOOP("ShortcutsDialog", "Skip back or forward 30 seconds")),
         ("Home", QT_TRANSLATE_NOOP("ShortcutsDialog", "Return to live TV")),
-        ("↑ / ↓", QT_TRANSLATE_NOOP("ShortcutsDialog", "Previous or next channel")),
+        ("↑ / ↓ / ⏮ / ⏭", QT_TRANSLATE_NOOP("ShortcutsDialog", "Previous or next channel")),
         ("0–9", QT_TRANSLATE_NOOP("ShortcutsDialog", "Jump to channel number")),
         ("Backspace / L", QT_TRANSLATE_NOOP("ShortcutsDialog", "Return to previous channel")),
         ("← / →", QT_TRANSLATE_NOOP("ShortcutsDialog", "Volume down or up")),

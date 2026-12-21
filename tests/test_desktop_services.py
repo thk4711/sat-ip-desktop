@@ -232,6 +232,34 @@ class DesktopServiceTests(unittest.TestCase):
         window.media_seek.assert_called_once_with(-45.0)
         self.assertEqual(self.bus.send.call_args.args[0].arguments(), [45_000_000])
 
+    def test_mpris_next_and_previous_step_favourites(self):
+        state = {
+            "channel_uuid": "a" * 32,
+            "channel": "ARD HD",
+            "title": "Tagesschau",
+            "art": "",
+            "status": "Playing",
+            "volume": 0.6,
+            "can_switch": True,
+            "can_play": False,
+            "can_pause": True,
+            "can_seek": False,
+            "position_us": 0,
+            "length_us": 0,
+        }
+        window = QObject()
+        window.media_state = Mock(side_effect=lambda: dict(state))
+        window.step_channel = Mock()
+        self.bus.registerObject.return_value = True
+        self.bus.registerService.return_value = True
+        service = MprisService(window)
+        adaptor = PlayerAdaptor(service)
+        self.assertTrue(adaptor.CanGoNext)
+        self.assertTrue(adaptor.CanGoPrevious)
+        adaptor.Next()
+        adaptor.Previous()
+        self.assertEqual([call.args for call in window.step_channel.call_args_list], [(1,), (-1,)])
+
     def test_mpris_registration_failure_is_nonfatal(self):
         window = QObject()
         window.media_state = Mock()

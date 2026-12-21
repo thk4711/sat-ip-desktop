@@ -376,7 +376,7 @@ Click the video area to give it keyboard focus.
 | Esc | Close the fullscreen channel panel first, otherwise leave fullscreen |
 | Left / Right | Adjust volume by 5 percentage points |
 | M | Toggle mute |
-| Up / Down | Previous/next saved channel (bundled receiver) |
+| Up / Down / multimedia Previous/Next Track | Previous/next saved channel (bundled receiver) |
 | 0–9 (Enter / Esc) | Jump directly to a favourite channel number |
 | Backspace / L | Switch back to the last watched channel |
 | Space / Pause / multimedia Play/Pause | Pause/resume time shifting |

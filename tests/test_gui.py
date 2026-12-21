@@ -826,6 +826,69 @@ class QtTests(unittest.TestCase):
         self.assertIn("not in your favourites", self.window.toast.text())
         self.assertEqual(self.window.channel_selector.currentIndex(), 2)
 
+    def test_multimedia_next_and_previous_track_keys_step_favourites(self):
+        self.window.local_backend.playback.side_effect = lambda uuid, name: (
+            Connection(channel_uuid=uuid, channel_name=name), ""
+        )
+        entries = [("a" * 32, "ARD HD"), ("b" * 32, "ZDF HD"), ("c" * 32, "Arte HD")]
+        self.window.set_catalogue(entries)
+        self.window.select_favourite(0)
+        self.window.show()
+        self.window.activateWindow()
+        self.window.video.setFocus()
+        APP.processEvents()
+
+        # Next track steps forward through favourites and wraps around.
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaNext)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 1)
+        self.assertEqual(self.window.previous_channel_uuid, "a" * 32)
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaNext)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaNext)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 0)
+
+        # Previous track steps backward and wraps from first to last.
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaPrevious)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+
+        # Media track keys work even when another main-window control has focus.
+        self.window.volume.setFocus()
+        APP.processEvents()
+        QTest.keyClick(self.window.volume, Qt.Key.Key_MediaPrevious)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 1)
+        self.window.channel_selector.setFocus()
+        APP.processEvents()
+        QTest.keyClick(self.window.channel_selector, Qt.Key.Key_MediaNext)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+
+        # Pending numeric zap is cancelled when stepping with media keys.
+        self.window.video.setFocus()
+        QTest.keyClick(self.window.video, Qt.Key.Key_1)
+        self.assertTrue(self.window.zap_timer.isActive())
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaPrevious)
+        self.assertFalse(self.window.zap_timer.isActive())
+        self.assertEqual(self.window.zap_digits, "")
+        self.assertEqual(self.window.channel_selector.currentIndex(), 1)
+
+        # Fullscreen overlay reveals on media track channel change.
+        self.player.set_state("playing")
+        self.window.toggle_fullscreen()
+        self.assertTrue(self.window.controls.isHidden())
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaNext)
+        self.assertFalse(self.window.controls.isHidden())
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+
+        # Ignored while Preferences is blocking playback, and safe on empty favourites.
+        self.window.settings_dialog = Mock(is_busy=Mock(return_value=True))
+        self.assertFalse(self.window.media_state()["can_switch"])
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaNext)
+        self.assertEqual(self.window.channel_selector.currentIndex(), 2)
+        self.window.settings_dialog = None
+        self.window.set_catalogue([])
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaNext)
+        QTest.keyClick(self.window.video, Qt.Key.Key_MediaPrevious)
+        self.assertEqual(self.window.channel_selector.currentIndex(), -1)
+
     def test_stream_and_signal_info_overlay_toggle_and_formatting(self):
         from satip_desktop.receiver import format_input_status
         rel = format_input_status([{"input": "SAT>IP #1", "subs": 1, "signal": 52428, "signal_scale": 1,

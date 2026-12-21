@@ -288,6 +288,11 @@ class Window(QMainWindow):
                            ("Ctrl+W", self.close)):
             action = QAction(self, shortcut=QKeySequence(keys), triggered=slot)
             self.addAction(action)
+        for key, direction in ((Qt.Key.Key_MediaNext, 1), (Qt.Key.Key_MediaPrevious, -1)):
+            action = QAction(self, shortcut=QKeySequence(key))
+            action.setAutoRepeat(False)
+            action.triggered.connect(lambda _checked=False, step=direction: self.step_channel(step))
+            self.addAction(action)
         self.toolbar.addWidget(self.sidebar_button)
         self.toolbar.addWidget(self.guide_button)
         self.toolbar.addSpacing(6)
@@ -677,6 +682,7 @@ class Window(QMainWindow):
             self.guide_dialog.set_catalogue(
                 entries, self._active_channel_uuid(), service_refs=self.channel_service_refs
             )
+        self.update_desktop_services()
 
     def _refresh_service_refs(self, entries=None):
         entries = self.catalogue if entries is None else entries
@@ -740,13 +746,16 @@ class Window(QMainWindow):
                 "channel": self.channel.text(), "title": current["title"] if current else "", "art": "",
                 "status": "Paused" if paused else "Playing" if playing else "Stopped",
                 "volume": 0.0 if self.mute.isChecked() else self.volume.value() / 100,
-                "can_switch": len(self.catalogue) > 1 and not self.shutting_down,
+                "can_switch": (len(self.catalogue) > 1 and not self.shutting_down
+                               and not self._settings_blocking_playback()),
                 "can_play": not self.shutting_down and (paused or (state == "error" and available)),
                 "can_pause": playing and not paused and status.get("available", False),
                 "can_seek": can_seek, "position_us": position_us, "length_us": length_us}
 
     def step_channel(self, direction):
-        if self.catalogue and not self.shutting_down:
+        if self.catalogue and not self.shutting_down and not self._settings_blocking_playback():
+            if self.zap_digits:
+                self.cancel_zap()
             self.channel_selector.setCurrentIndex((self.channel_selector.currentIndex() + direction)
                                                   % len(self.catalogue))
             self.reveal_overlay()
