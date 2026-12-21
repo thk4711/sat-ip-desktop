@@ -19,7 +19,7 @@ jobs:
         run: |
           bash scripts/make-demo.sh "$RUNNER_TEMP/desktop-demo.ts"
           xvfb-run -a -s '-screen 0 1280x720x24' env QT_QPA_PLATFORM=xcb \
-            python validation/smoke_playback.py "$RUNNER_TEMP/desktop-demo.ts"
+            python validation/smoke_playback.py --null-audio "$RUNNER_TEMP/desktop-demo.ts"
   appimage:
     strategy:
       fail-fast: false
