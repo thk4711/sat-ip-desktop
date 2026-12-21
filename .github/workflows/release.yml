@@ -81,8 +81,57 @@ jobs:
             ${{ matrix.out }}/THIRD_PARTY.md
           if-no-files-found: error
           retention-days: 7
+  flatpak:
+    if: ${{ inputs.licence_reviewed }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            out: dist/flatpak-x86_64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            out: dist/flatpak-aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - name: Verify version tag and clean checkout
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          test "$RELEASE_TAG" = "$(python3 packaging/version.py --tag)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          test -z "$(git status --porcelain)"
+      - name: Install Flatpak builder and Freedesktop 25.08 runtime
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder ostree
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+      - name: Build Flatpak (${{ matrix.arch }}) and collect licence/source assets
+        env:
+          FLATPAK_DISABLE_ROFILES_FUSE: "1"
+        run: bash packaging/build-flatpak.sh --arch "${{ matrix.arch }}" "${{ matrix.out }}"
+      - name: Retain Flatpak release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-release-${{ matrix.arch }}
+          path: |
+            ${{ matrix.out }}/*.flatpak
+            ${{ matrix.out }}/LICENSES-flatpak-*.tar.gz
+            ${{ matrix.out }}/flatpak-sources-*.tar.gz
+            ${{ matrix.out }}/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
   release:
-    needs: build
+    needs: [build, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,10 +147,20 @@ jobs:
         with:
           name: complete-appimage-release-aarch64
           path: ${{ runner.temp }}/release-assets-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: flatpak-release-x86_64
+          path: ${{ runner.temp }}/flatpak-assets-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: flatpak-release-aarch64
+          path: ${{ runner.temp }}/flatpak-assets-aarch64
       - name: Verify transferred assets
         run: |
           python3 packaging/verify-release.py "$RUNNER_TEMP/release-assets-x86_64" --checkout "$PWD" --release
           python3 packaging/verify-release.py "$RUNNER_TEMP/release-assets-aarch64" --checkout "$PWD" --release
+          (cd "$RUNNER_TEMP/flatpak-assets-x86_64" && sha256sum -c SHA256SUMS)
+          (cd "$RUNNER_TEMP/flatpak-assets-aarch64" && sha256sum -c SHA256SUMS)
       - name: Assemble combined release asset set
         run: |
           mkdir -p "$RUNNER_TEMP/release-upload"
@@ -113,6 +172,8 @@ jobs:
           cp "$RUNNER_TEMP"/release-assets-aarch64/dependency-sources.json "$RUNNER_TEMP/release-upload/dependency-sources-aarch64.json"
           cp "$RUNNER_TEMP"/release-assets-aarch64/BUILD-PACKAGES.txt "$RUNNER_TEMP/release-upload/BUILD-PACKAGES-aarch64.txt"
           cp "$RUNNER_TEMP"/release-assets-aarch64/requirements-appimage.txt "$RUNNER_TEMP/release-upload/requirements-appimage-aarch64.txt"
+          cp "$RUNNER_TEMP"/flatpak-assets-x86_64/*.flatpak "$RUNNER_TEMP"/flatpak-assets-x86_64/*.tar.gz "$RUNNER_TEMP/release-upload/"
+          cp "$RUNNER_TEMP"/flatpak-assets-aarch64/*.flatpak "$RUNNER_TEMP"/flatpak-assets-aarch64/*.tar.gz "$RUNNER_TEMP/release-upload/"
           (cd "$RUNNER_TEMP/release-upload" && rm -f SHA256SUMS && sha256sum * > SHA256SUMS)
       - name: Publish GitHub release
         env:

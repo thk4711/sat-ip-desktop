@@ -26,6 +26,8 @@
     </ul>
   </description>
   <launchable type="desktop-id">io.github.satip_desktop.SatipDesktop.desktop</launchable>
+  <url type="homepage">https://github.com/thk4711/sat-ip-desktop</url>
+  <url type="bugtracker">https://github.com/thk4711/sat-ip-desktop/issues</url>
   <categories>
     <category>AudioVideo</category>
     <category>Video</category>
@@ -40,7 +42,7 @@
     <display_length compare="ge">640</display_length>
   </recommends>
   <releases>
-    <release version="0.1.0" date="2026-12-20" type="stable">
+    <release version="0.1.0" date="2026-12-21" type="stable">
       <description>
         <p>Initial 0.1.0 release with SAT-IP setup, local time shifting, TV Guide, English/German i18n and Flatpak/ARM64 support.</p>
       </description>

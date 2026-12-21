@@ -45,6 +45,8 @@ modules:
     build-commands:
       - mkdir -p /app/usr/share/dvb/dvb-s
       - cp -a dvb-s/. /app/usr/share/dvb/dvb-s/
+      - install -Dm644 COPYING /app/usr/share/licenses/dtv-scan-tables-COPYING.txt
+      - install -Dm644 COPYING.LGPL /app/usr/share/licenses/dtv-scan-tables-LGPL.txt
     sources:
       - type: git
         url: https://git.linuxtv.org/dtv-scan-tables.git
@@ -53,6 +55,8 @@ modules:
   - name: libass
     config-opts:
       - --disable-static
+    post-install:
+      - install -Dm644 COPYING /app/usr/share/licenses/libass.txt
     sources:
       - type: archive
         url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
@@ -68,6 +72,8 @@ modules:
       - -Dshaderc=enabled
       - -Dlcms=enabled
       - -Dlibdovi=disabled
+    post-install:
+      - install -Dm644 ../LICENSE /app/usr/share/licenses/libplacebo.txt
     sources:
       - type: git
         url: https://code.videolan.org/videolan/libplacebo.git
@@ -77,6 +83,8 @@ modules:
   - name: libXpresent
     config-opts:
       - --disable-static
+    post-install:
+      - install -Dm644 COPYING /app/usr/share/licenses/libXpresent.txt
     sources:
       - type: archive
         url: https://xorg.freedesktop.org/releases/individual/lib/libXpresent-1.0.2.tar.xz
@@ -99,6 +107,10 @@ modules:
       - -Dvaapi=enabled
       - -Dpulse=enabled
       - -Dpipewire=enabled
+    post-install:
+      - install -Dm644 ../Copyright /app/usr/share/licenses/mpv/Copyright
+      - install -Dm644 ../LICENSE.GPL /app/usr/share/licenses/mpv/LICENSE.GPL
+      - install -Dm644 ../LICENSE.LGPL /app/usr/share/licenses/mpv/LICENSE.LGPL
     sources:
       - type: archive
         url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.39.0.tar.gz
@@ -108,6 +120,10 @@ modules:
     buildsystem: simple
     build-commands:
       - pip3 install --verbose --exists-action=i --no-index --find-links="file://$PWD" --prefix=/app --no-build-isolation --no-deps PySide6-Essentials shiboken6 python-mpv
+      - mkdir -p /app/usr/share/licenses/python-deps/python-mpv
+      - cp -a /app/lib/python*/site-packages/python_mpv-*.dist-info/licenses/. /app/usr/share/licenses/python-deps/python-mpv/
+      - cp -a /app/lib/python*/site-packages/pyside6_essentials-*.dist-info/METADATA /app/usr/share/licenses/python-deps/PySide6-Essentials-METADATA.txt
+      - cp -a /app/lib/python*/site-packages/shiboken6-*.dist-info/METADATA /app/usr/share/licenses/python-deps/shiboken6-METADATA.txt
     sources:
       - type: file
         only-arches:
@@ -142,6 +158,10 @@ modules:
       - install -Dm644 src/satip_desktop/assets/satip-desktop.svg /app/share/icons/hicolor/scalable/apps/io.github.satip_desktop.SatipDesktop.svg
       - install -Dm644 LICENSE /app/usr/share/licenses/satip-desktop-MIT.txt
       - install -Dm644 THIRD_PARTY.md /app/usr/share/licenses/THIRD_PARTY.md
+      - mkdir -p /app/usr/share/licenses/adwaita-icons /app/usr/share/licenses/common
+      - install -Dm644 src/satip_desktop/assets/icons/COPYING /app/usr/share/licenses/adwaita-icons/COPYING
+      - cp -a src/satip_desktop/assets/icons/LICENSES/. /app/usr/share/licenses/adwaita-icons/
+      - cp -a licenses/. /app/usr/share/licenses/common/
     sources:
       - type: dir
         path: ../..

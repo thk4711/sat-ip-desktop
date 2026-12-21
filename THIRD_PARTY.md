@@ -107,13 +107,14 @@ The repository also includes a local Flatpak manifest
   `libXpresent` and `libmpv` directly from pinned upstream sources, and
   installs pinned `PySide6-Essentials`, `shiboken6` and `python-mpv` wheels.
 
-The Flatpak build is currently an unqualified local packaging target and is not
-wired into the GitHub release workflow or the AppImage source/licence collector
-(`collect-sources.py` / `verify-release.py`). The manifest currently installs
-only `satip-desktop-MIT.txt`, `tvheadend.txt` and this file under
-`/app/usr/share/licenses/`; before publishing any `.flatpak` binary, install
-per-component notices and provide corresponding sources for every bundled
-Flatpak module.
+The Flatpak manifest installs per-component licence notices for every bundled
+module under `/app/usr/share/licenses/`, and `packaging/build-flatpak.sh`
+exports `LICENSES-flatpak-<arch>.tar.gz` and `flatpak-sources-<arch>.tar.gz`
+(via `flatpak-builder --bundle-sources`) alongside the `.flatpak` bundle.
+Upstream sources for the pinned Qt/PySide6/shiboken6/python-mpv wheels are
+distributed alongside the release in `third-party-sources.tar.gz`. Flatpak
+artifacts remain unqualified on physical hardware and are not verified by the
+AppImage `verify-release.py` tool.
 
 ## Maintainer review before publishing
 

@@ -11,7 +11,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 
-DEFAULT_UPDATE_URL = "https://api.github.com/repos/satip-desktop/satip-desktop/releases/latest"
+DEFAULT_UPDATE_URL = "https://api.github.com/repos/thk4711/sat-ip-desktop/releases/latest"
 MAX_RESPONSE_BYTES = 128 * 1024
 DEFAULT_TIMEOUT = 8.0
 _VERSION_RE = re.compile(r"^v?([0-9]+).([0-9]+).([0-9]+)(?:(rc|.dev)([0-9]+))?$")

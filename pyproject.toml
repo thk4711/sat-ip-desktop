@@ -13,9 +13,9 @@ license-files = ["LICENSE", "src/satip_desktop/assets/icons/COPYING", "src/satip
 dependencies = ["PySide6-Essentials>=6.8,<7", "python-mpv==1.0.8"]
 
 [project.urls]
-Homepage = "https://github.com/satip-desktop/satip-desktop"
-Repository = "https://github.com/satip-desktop/satip-desktop"
-Issues = "https://github.com/satip-desktop/satip-desktop/issues"
+Homepage = "https://github.com/thk4711/sat-ip-desktop"
+Repository = "https://github.com/thk4711/sat-ip-desktop"
+Issues = "https://github.com/thk4711/sat-ip-desktop/issues"
 
 [project.scripts]
 satip-desktop = "satip_desktop.__main__:main"

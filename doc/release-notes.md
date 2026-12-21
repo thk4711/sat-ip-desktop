@@ -15,17 +15,25 @@ unqualified.
 
 ## Requirements and installation
 
-- Linux x86-64 (glibc 2.36 or newer) or Linux ARM64 (glibc 2.41 or newer),
-  working desktop graphics/audio and a network-connected SAT-IP tuner for
-  free-to-air DVB-S/S2 HD/SD TV across the bundled satellite scan tables.
-- Download the matching AppImage and `SHA256SUMS` (plus optional `.zsync`
-  delta metadata). Verify with `sha256sum --ignore-missing -c SHA256SUMS`,
-  make the AppImage executable with `chmod +x`, then launch it.
-- If FUSE is unavailable, pass `--appimage-extract-and-run`.
-- Optional: pass `--install-desktop-entry` to install a per-user launcher; keep
-  the AppImage at that path afterwards.
-- Preferences and channel data remain outside the AppImage. Close the app
-  before replacing the file; existing settings are retained.
+- **AppImage:** Linux x86-64 (glibc 2.36 or newer; ARM64 glibc 2.41+ build
+  pipeline also included in the repository), working desktop graphics/audio and
+  a network-connected SAT-IP tuner for free-to-air DVB-S/S2 HD/SD TV across the
+  bundled satellite scan tables.
+  - Download `SAT-IP-Desktop-0.1.0-x86_64.AppImage` and `SHA256SUMS` (plus
+    optional `.zsync` delta metadata). Verify with
+    `sha256sum --ignore-missing -c SHA256SUMS`, make the AppImage executable
+    with `chmod +x`, then launch it.
+  - If FUSE is unavailable, pass `--appimage-extract-and-run`.
+  - Optional: pass `--install-desktop-entry` to install a per-user launcher;
+    keep the AppImage at that path afterwards.
+- **Flatpak (unqualified):** requires `flatpak` and the
+  `org.freedesktop.Platform//25.08` runtime (for example from Flathub).
+  - Download `SAT-IP-Desktop-0.1.0-x86_64.flatpak` and `SHA256SUMS`, verify
+    with `sha256sum --ignore-missing -c SHA256SUMS`, then install and run:
+    `flatpak install --user SAT-IP-Desktop-0.1.0-x86_64.flatpak` and
+    `flatpak run io.github.satip_desktop.SatipDesktop`.
+- Preferences and channel data remain outside the AppImage/Flatpak bundle.
+  Close the app before replacing the file; existing settings are retained.
 
 ## Limitations
 
