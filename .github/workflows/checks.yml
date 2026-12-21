@@ -6,7 +6,7 @@ jobs:
   desktop:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -36,7 +36,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build standalone AppImage (${{ matrix.arch }})
         run: bash packaging/build-appimage.sh --arch "${{ matrix.arch }}" "${{ matrix.out }}"
       - name: Verify artifact checksums and .zsync metadata
